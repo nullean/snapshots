@@ -441,6 +441,12 @@ beyond the BCL; `Nullean.Snapshots.Http` will build on it. It packs its own READ
   macOS freeze; the hypothesis that five Chromes exhaust the 7 GB runner did not hold. What it plausibly helps is the other
   flake, Chrome not opening its DevTools port within 30 s when several start together. Evidence that the freeze is the whole
   VM and not one test: the Test step's 10-minute timeout did not fire on a macOS job that ran for 17 minutes.
+- **No macOS job in `ci.yml`: a release waits for that workflow's run.** `main-green` waits for main's push run of `ci.yml`
+  to finish, so any job in it gates and delays every release. The macOS job waited 75 minutes for a runner and then froze
+  (the Test step's timeout did not fire), and the release sat behind it while Linux and Windows had passed in under a
+  minute. All macOS work (tests, browser tests, the osx-arm64 AOT compile) moved to `macos.yml`, a red run on main to fix
+  rather than a gate. The cost: a macOS-only failure no longer blocks a release; the release's own osx-arm64 AOT pack
+  still has to compile. The macOS install-and-run smoke test was dropped (it needed the other packs' artifacts).
 - **Test servers never share a port with a refusal test.** `TestServer.FreePort()` binds port 0 and releases it, so a port it
   returns can be handed to another test's server before the first test uses it. A test that expects a refused connection
   therefore uses `TestServer.RefusedPort` (port 1: well-known, outside the range ports are handed out from, refused on every
