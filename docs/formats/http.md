@@ -508,6 +508,37 @@ content-type: application/json; charset=utf-8
   usual.
 - Only `.http` runs and `HttpSnapshotOptions.Shape` have a shape; a journey rejects `TranscriptMode.Shape`.
 
+## Load
+
+`HttpLoad.RunAsync` offers load to the service a `.http` file calls and returns what happened to every request. It is
+the library behind [`snap http load`](../workflow/snap.md#load-over-http-files):
+
+```csharp
+var result = await HttpLoad.RunAsync(
+	["http/browse.http", "http/search.http"],
+	new HttpLoadOptions
+	{
+		Rps = 20, Concurrency = 8, Duration = TimeSpan.FromSeconds(30),
+		Run = new HttpFileSnapshotOptions { Variables = new Dictionary<string, string> { ["host"] = baseUrl } },
+	}
+);
+
+result.Shed.Should().BeEmpty();
+result.Latency.P99.Should().BeLessThan(TimeSpan.FromMilliseconds(500));
+result.Failures.Should().BeEmpty();
+```
+
+Arrivals are open-loop: one every `1 / Rps` seconds whatever the server is doing, each running one file. An arrival that
+finds `Concurrency` runs in flight is recorded in `Shed` and dropped, never queued. `Requests` has one
+`HttpLoadRequest` per request sent (arrival, file, request as written, status, elapsed, error), `Latency` holds the
+p50/p90/p99/max of their elapsed times, and `Render()` writes the report `snap http load` prints. Each exchange of a
+plain run also has an `Elapsed` now (`HttpFileExchange.Elapsed` in `Nullean.HttpFileParser`).
+
+**A load result is not a snapshot.** Timings differ every run, so do not pin `Render()` with `MatchSnapshot`. Assert
+thresholds on the result (nothing shed, p99 under a budget, no failures, the statuses you expect in `StatusCounts`), or
+keep the report as a build artifact. `HttpLoadOptions.TimeProvider` paces arrivals, so a test of your own harness can
+supply a clock it advances.
+
 ## CLI
 
 ```sh
@@ -516,3 +547,4 @@ snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://loca
 
 runs the files with the runner's own client and compares each transcript with the verified file, as a test does. It
 writes received files for `snap review` and never accepts. See [`snap http run`](../workflow/snap.md#http-files).
+`snap http load` is the load runner, [above](#load).

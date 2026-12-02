@@ -18,13 +18,15 @@ namespace Nullean.Snapshots.Cli;
 /// <param name="error">Where usage and parse errors go.</param>
 /// <param name="run">Runs one <c>.http</c> file with its options; the runner's own client in the CLI, a fake in tests.</param>
 /// <param name="getVariable">Reads environment variables.</param>
+/// <param name="load">Runs a load over <c>.http</c> files; <see cref="HttpLoad.RunAsync"/> in the CLI, a fake in tests.</param>
 internal sealed class HttpCli(
 	IFileSystem fileSystem,
 	string root,
 	TextWriter output,
 	TextWriter error,
 	Func<string, HttpFileSnapshotOptions, CancellationToken, Task<HttpTranscript>> run,
-	Func<string, string?> getVariable
+	Func<string, string?> getVariable,
+	Func<IReadOnlyList<string>, HttpLoadOptions, CancellationToken, Task<HttpLoadResult>>? load = null
 )
 {
 	private readonly string _root = fileSystem.Path.TrimEndingDirectorySeparator(fileSystem.Path.GetFullPath(root));
@@ -287,6 +289,187 @@ internal sealed class HttpCli(
 		return exit;
 	}
 
+	/// <summary>
+	/// <c>snap http load</c>: arrivals at <paramref name="rps"/> a second for <paramref name="duration"/>, each running one
+	/// file (round-robin over several), at most <paramref name="concurrency"/> in flight; the rest are shed. Prints the
+	/// summary and, with <paramref name="results"/>, writes every request as a JSON line.
+	/// </summary>
+	public async Task<int> LoadAsync(
+		IReadOnlyList<string> patterns,
+		double rps,
+		int concurrency,
+		string duration,
+		CancellationToken cancellationToken,
+		string? environment = null,
+		IReadOnlyList<string>? variables = null,
+		string? results = null,
+		bool readOnly = false
+	)
+	{
+		if (patterns.Count == 0)
+		{
+			error.WriteLine("Error: name the .http files to load: files or globs such as 'http/**/*.http'.");
+			return ExitCode.Usage;
+		}
+
+		if (!TryParseDuration(duration, out var span))
+		{
+			error.WriteLine($"Error: --duration '{duration}' is not a duration such as 30s, 500ms, 2m or 1h.");
+			return ExitCode.Usage;
+		}
+
+		if (!(rps > 0) || double.IsInfinity(rps))
+		{
+			error.WriteLine("Error: --rps must be above 0.");
+			return ExitCode.Usage;
+		}
+
+		if (concurrency < 1)
+		{
+			error.WriteLine("Error: --concurrency must be at least 1.");
+			return ExitCode.Usage;
+		}
+
+		var values = new Dictionary<string, string>(StringComparer.Ordinal);
+		foreach (var variable in variables ?? [])
+		{
+			var equals = variable.IndexOf('=', StringComparison.Ordinal);
+			if (equals <= 0)
+			{
+				error.WriteLine($"Error: --var '{variable}' is not name=value.");
+				return ExitCode.Usage;
+			}
+
+			values[variable[..equals].Trim()] = variable[(equals + 1)..];
+		}
+
+		var (files, missing) = Expand(patterns);
+		foreach (var pattern in missing)
+			error.WriteLine($"Error: no .http file matches '{pattern}'.");
+		if (missing.Count > 0)
+			return ExitCode.Usage;
+
+		var options = new HttpLoadOptions
+		{
+			Rps = rps,
+			Concurrency = concurrency,
+			Duration = span,
+			Run = new HttpFileSnapshotOptions { Environment = environment, Variables = values, ReadOnly = readOnly },
+		};
+		HttpLoadResult result;
+		try
+		{
+			result = await (load ?? HttpLoad.RunAsync)(files, options, cancellationToken).ConfigureAwait(false);
+		}
+		catch (HttpFileParseException e)
+		{
+			error.WriteLine(e.Message);
+			return ExitCode.Usage;
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			error.WriteLine($"Error: {e.Message}");
+			return ExitCode.Io;
+		}
+
+		output.Write(result.Render(f => fileSystem.Path.GetRelativePath(_root, f).Replace('\\', '/')));
+		if (results is not null)
+		{
+			var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, results));
+			try
+			{
+				if (fileSystem.Path.GetDirectoryName(path) is { Length: > 0 } folder)
+					fileSystem.Directory.CreateDirectory(folder);
+				fileSystem.File.WriteAllText(path, ResultLines(result));
+			}
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+			{
+				error.WriteLine($"Error: {results}: {e.Message}");
+				return ExitCode.Io;
+			}
+
+			output.WriteLine($"Wrote {result.Requests.Count + result.Shed.Count} line(s) to {results}.");
+		}
+
+		// Shed arrivals and error statuses are what a load run measures; only requests that could not complete fail it.
+		return result.Failures.Any() ? ExitCode.Pending : ExitCode.Ok;
+	}
+
+	/// <summary>One JSON object per request and per shed arrival: <c>arrival</c>, <c>file</c>, <c>request</c>, <c>status</c>, <c>elapsedMs</c>, <c>error</c>; a shed arrival has <c>"shed":true</c> and <c>atMs</c>.</summary>
+	internal string ResultLines(HttpLoadResult result)
+	{
+		var text = new System.Text.StringBuilder();
+
+		string Name(string file) => fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/');
+
+		void Line(Action<System.Text.Json.Utf8JsonWriter> write)
+		{
+			using var stream = new MemoryStream();
+			using (var writer = new System.Text.Json.Utf8JsonWriter(stream))
+			{
+				writer.WriteStartObject();
+				write(writer);
+				writer.WriteEndObject();
+			}
+
+			text.Append(System.Text.Encoding.UTF8.GetString(stream.ToArray())).Append('\n');
+		}
+
+		foreach (var r in result.Requests)
+			Line(w =>
+			{
+				w.WriteNumber("arrival", r.Arrival);
+				w.WriteString("file", Name(r.File));
+				w.WriteString("request", r.Request);
+				if (r.Status is { } status)
+					w.WriteNumber("status", status);
+				else
+					w.WriteNull("status");
+				w.WriteNumber("elapsedMs", Math.Round(r.Elapsed.TotalMilliseconds, 3));
+				if (r.Error is null)
+					w.WriteNull("error");
+				else
+					w.WriteString("error", r.Error);
+			});
+		foreach (var s in result.Shed)
+			Line(w =>
+			{
+				w.WriteNumber("arrival", s.Arrival);
+				w.WriteString("file", Name(s.File));
+				w.WriteBoolean("shed", true);
+				w.WriteNumber("atMs", Math.Round(s.At.TotalMilliseconds, 3));
+			});
+		return text.ToString();
+	}
+
+	/// <summary>A duration such as <c>30s</c>, <c>500ms</c>, <c>2m</c> or <c>1h</c>; a bare number is seconds.</summary>
+	internal static bool TryParseDuration(string? text, out TimeSpan span)
+	{
+		span = default;
+		if (string.IsNullOrWhiteSpace(text))
+			return false;
+		text = text.Trim();
+		var (digits, unit) = text.EndsWith("ms", StringComparison.OrdinalIgnoreCase)
+			? (text[..^2], 0.001)
+			: text[^1] switch
+			{
+				's' or 'S' => (text[..^1], 1.0),
+				'm' or 'M' => (text[..^1], 60.0),
+				'h' or 'H' => (text[..^1], 3600.0),
+				_ => (text, 1.0),
+			};
+		if (
+			!double.TryParse(digits, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) ||
+			!(number > 0) || double.IsInfinity(number)
+		)
+			return false;
+		var seconds = number * unit;
+		if (seconds > TimeSpan.MaxValue.TotalSeconds)
+			return false;
+		span = TimeSpan.FromSeconds(seconds);
+		return true;
+	}
+
 	/// <summary>Files as given, or every <c>*.http</c> below the root a glob matches, sorted.</summary>
 	/// <summary>
 	/// The scope of <c>--allow</c>, <c>--write-path</c> and <c>--write-field</c>; <see langword="null"/> when none is given.
@@ -477,5 +660,44 @@ internal sealed class HttpCommands
 			writePath,
 			writeField
 		).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// Offer load to the services the .http files call: arrivals on a fixed schedule, each running one file (round-robin
+	/// over several), at most --concurrency in flight. An arrival that finds the limit reached is shed, never queued, so a
+	/// slow server shows as latency and shed arrivals. Prints status counts and p50/p90/p99/max per request; the timings
+	/// are not a snapshot. Exit codes: 0 every request completed (error statuses and shed arrivals are reported, not
+	/// failures), 1 a request failed (unreachable, timed out, an unmet @expect), 2 usage or a parse error, 3 a file could not be read.
+	/// </summary>
+	/// <param name="files">.http files or globs, relative to the root; several files are used round-robin.</param>
+	/// <param name="rps">Arrivals per second; each runs one whole file.</param>
+	/// <param name="concurrency">The most arrivals in flight at once; an arrival beyond it is shed.</param>
+	/// <param name="duration">How long to offer arrivals for: 30s, 500ms, 2m, 1h; a bare number is seconds.</param>
+	/// <param name="env">The environment to select from http-client.env.json.</param>
+	/// <param name="var">A variable as name=value; beats file variables and the environment.</param>
+	/// <param name="results">Write every request (and shed arrival) as a JSON line to this file.</param>
+	/// <param name="root">The folder files and globs are relative to. Defaults to the current folder.</param>
+	/// <param name="readOnly">Refuse any request that is not GET, HEAD or OPTIONS unless it carries '# @readonly'. Use it against a live service.</param>
+	public static async Task<int> Load(
+		[Argument] string[] files,
+		double rps = 1,
+		int concurrency = 1,
+		string duration = "10s",
+		string? env = null,
+		string[]? var = null,
+		string? results = null,
+		string? root = null,
+		bool readOnly = false
+	)
+	{
+		var cli = new HttpCli(
+			new FileSystem(),
+			root ?? Directory.GetCurrentDirectory(),
+			Console.Out,
+			Console.Error,
+			HttpFileSnapshot.RunFileAsync,
+			Environment.GetEnvironmentVariable
+		);
+		return await cli.LoadAsync(files, rps, concurrency, duration, CancellationToken.None, env, var, results, readOnly).ConfigureAwait(false);
 	}
 }

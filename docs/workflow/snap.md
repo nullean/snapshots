@@ -152,7 +152,9 @@ failed (a connection refused, a timeout, an unresolved variable), 2 usage or a p
 `.http` file, environment file or user secrets file could not be read. An error status such as 404 is a response, not
 a failure.
 
-These two are the only commands that do more than read and write files.
+`snap http load` offers load to the service the same files call, and is described [below](#load-over-http-files).
+
+These three are the only commands that do more than read and write files.
 
 ## Comparing two sites
 
@@ -205,3 +207,35 @@ Each site's URL is `{{host}}` for its run (`--host-variable` names another), `--
 environment of `http-client.env.json` per site, and each site's origin is written as `{origin}` wherever it appears in a
 transcript. Both runs are written as [shapes](../formats/http.md#shapes-properties-without-values), so only properties
 added, dropped or retyped differ; `--values` compares values as well.
+
+## Load over HTTP files
+
+```sh
+snap http load 'http/browse.http' 'http/search.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000
+```
+
+sends arrivals on a fixed schedule: `--rps` a second for `--duration` (`30s`, `500ms`, `2m`, `1h`; a bare number is
+seconds). Each arrival runs one whole `.http` file, every request of it in order, so a login that feeds later requests
+works. Several files are used round-robin, arrival by arrival. At most `--concurrency` arrivals are in flight, and an
+arrival that finds that many running is **shed**: counted and dropped, never queued. A slow server therefore shows up as
+rising latency and shed arrivals, and the offered rate stays what you asked for instead of quietly dropping.
+
+```
+load: 20 arrivals/s for 30s, concurrency 8
+arrivals: 600 offered, 574 started, 26 shed (4.3%), finished after 30.4s
+requests: 1148, status: 200 x1140, 503 x8, failed 0
+latency: p50 18ms, p90 61ms, p99 240ms, max 1.2s
+  http/browse.http: GET {{host}}/api/items: 574 requests, 200 x574, p50 12ms, p90 40ms, p99 90ms, max 400ms
+  ...
+```
+
+Percentiles are nearest-rank over every request. `--results out/load.jsonl` writes a line per request (arrival, file,
+request as written, status, `elapsedMs`, error) and per shed arrival, for your own analysis. A load run is not a
+snapshot: timings differ every run, so nothing is compared or written to `.snapshots`. `--env`, `--var`, `--root` and
+`--read-only` work as for `snap http run`. The files are parsed once; secrets, environments and `@expect` work, and an
+unmet `@expect` is a failed request. One client is shared by all arrivals so connections are reused, and it keeps no
+cookies, so a flow that depends on `Set-Cookie` between requests does not work under load.
+
+Exit codes: 0 every request completed (an error status such as 503 and shed arrivals are results, not failures), 1 a
+request failed (unreachable, timed out, an unmet `@expect`), 2 usage or a parse error, 3 a file could not be read. It
+sends real traffic: point it at a service you own, and use `--read-only` against anything shared.

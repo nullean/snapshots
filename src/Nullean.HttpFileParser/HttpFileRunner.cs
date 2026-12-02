@@ -127,7 +127,9 @@ public static class HttpFileRunner
 			return Fail(file, request, request.Line, refusal, null, resolver, label);
 		try
 		{
+			var started = System.Diagnostics.Stopwatch.GetTimestamp();
 			var exchange = await SendAsync(request, label, client, cookies, resolver, options, cancellationToken).ConfigureAwait(false);
+			exchange.Elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
 			exchanges.Add(exchange);
 			resolver.Completed(exchange);
 			return Unmet(file, request, exchange, resolver, options, knownFaults);

@@ -32,6 +32,7 @@ snap journey run 'tests/Shop.Tests/journeys/**/*.journey' --base-url http://loca
 snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://localhost:5000
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
+snap http load 'http/browse.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000
 ```
 
 `compare` fails only on differences no rule in the checked-in `{file}.differences` expects; `--record` appends the

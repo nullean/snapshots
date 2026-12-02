@@ -23,6 +23,7 @@ snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://loca
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
 snap journey compare ... --reuse-baseline --record 'journeys/known/{name}.differences'
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
+snap http load 'http/browse.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000   # p50/p90/p99/max, shed arrivals; not a snapshot
 ```
 
 ## Comparing two sites: `.differences`
