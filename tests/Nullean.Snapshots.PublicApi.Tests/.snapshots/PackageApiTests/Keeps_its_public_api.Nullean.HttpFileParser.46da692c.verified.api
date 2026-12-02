@@ -1,6 +1,6 @@
 assembly Nullean.HttpFileParser
 using System: Exception, Func<,>, Random, TimeProvider, Uri, Version
-using struct System: TimeSpan
+using struct System: ReadOnlySpan<>, TimeSpan
 using interface System: IEquatable<>
 using System.Collections.Generic: IEnumerable<>, IReadOnlyDictionary<,>, IReadOnlyList<>, IReadOnlySet<>
 using System.Net.Http: HttpClient
@@ -37,6 +37,12 @@ namespace Nullean.HttpFileParser
     int Line { get; }
     string Text { get; }
     abstract string? Check(HttpFileResponse response)
+
+  sealed class HttpFieldScope
+    HttpFieldScope(string jsonPath, string pattern)
+    string JsonPathText { get; }
+    string Pattern { get; }
+    static bool TryParse(string text, out HttpFieldScope? field, out string? problem)
 
   sealed class HttpFile
     HttpFileMetadata Metadata { get; }
@@ -221,6 +227,7 @@ namespace Nullean.HttpFileParser
     Func<HttpFileExchange, string?>? Oracle { get; init; }
     Random? Random { get; init; }
     bool ReadOnly { get; init; }
+    HttpRunScope? Scope { get; init; }
     Func<string, string?>? Secrets { get; init; }
     Assembly? SecretsAssembly { get; init; }
     TimeProvider TimeProvider { get; init; }
@@ -293,6 +300,14 @@ namespace Nullean.HttpFileParser
     override string ToString()
     static bool operator ==(HttpRedirect left, HttpRedirect right)
     static bool operator !=(HttpRedirect left, HttpRedirect right)
+
+  sealed class HttpRunScope
+    HttpRunScope()
+    IReadOnlyList<string> Hosts { get; init; }
+    bool IsEmpty { get; }
+    IReadOnlyList<HttpFieldScope> WriteFields { get; init; }
+    IReadOnlyList<string> WritePaths { get; init; }
+    string? Check(string method, Uri uri, ReadOnlySpan<byte> body, bool declaredRead = false)
 
   sealed class HttpSensitiveValue
     string Reference { get; }

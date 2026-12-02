@@ -110,6 +110,10 @@ internal sealed class TestServer : IAsyncDisposable
 					response.StatusCode = 302;
 					response.RedirectLocation = "/target";
 					break;
+				case "/redirect-to":
+					response.StatusCode = 307;
+					response.RedirectLocation = request.QueryString["to"];
+					break;
 				case "/redirect-303":
 					response.StatusCode = 303;
 					response.RedirectLocation = "/echo";

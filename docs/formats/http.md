@@ -309,6 +309,38 @@ OPTIONS is not sent, and the run stops at it. A request that only reads over POS
 POST {{host}}/docs/_mcp
 ```
 
+## Scoping a run to one target
+
+`--read-only` limits what a run does; a scope limits where it sends. A request outside the scope is not sent, and the
+run stops at it, before the request leaves the process, so a wrong variable, template or generated case cannot reach
+another host, project or index. Every `@each` case is checked on its own, and `@continue-on-failure` does not continue past a refusal.
+
+```sh
+snap http run 'http/**/*.http' --env dev \
+  --allow staging.shop.test --allow '*.sandbox.shop.test' \
+  --write-path '/run1-*/**' --write-field '$.index=run1-*'
+```
+
+- `--allow <host>` (repeatable; `Hosts`) restricts every request to those hosts: `shop.test`, `*.shop.test`
+  (subdomains, not `shop.test` itself) or `*`. Case-insensitive, port ignored. Without it any host is allowed. A
+  redirect is checked like a request, so a redirect to another host is refused instead of followed. In
+  `snap http compare` the baseline and target sites are always allowed on top of `--allow`.
+- `--write-path <pattern>` (repeatable; `WritePaths`): the path of a write must match one of the patterns. `*` is any
+  characters except `/`, `**` is any characters.
+- `--write-field <path=pattern>` (repeatable; `WriteFields`): a write must have a JSON body with a value at that
+  [JSONPath](#expectations) matching the pattern (`*` is any characters). A write with no JSON body (NDJSON included),
+  a body with another shape, or a missing field is refused: a field is never assumed present.
+
+A write is any method but GET, HEAD and OPTIONS, and a request with `# @readonly` is exempt from the resource checks
+(the host list still applies). The checks run on the resolved request, after variables, so they see what would be sent.
+In code, `HttpRunScope` goes in `HttpFileRunOptions.Scope` or `HttpFileSnapshotOptions.Scope`, and
+`HttpRunScope.Check(method, uri, body)` returns the refusal (or `null`) for anything that builds requests itself.
+
+```text
+Request stopped at http/docs.http:4: POST {{host}}/other/_doc
+not sent: POST path '/other/_doc' matches none of the allowed write paths (/run1-*/**)
+```
+
 ## Files that apply to some services
 
 Comments before the first request can carry the same `@` directives as a [journey's header](browser.md#journeys-that-apply-to-some-sites):
@@ -421,6 +453,7 @@ this is not detected. `WebApplicationFactory.CreateClient()` follows redirects b
 | `Transcript` | `--transcript compare\|off\|shape` | `Off` sends the requests and compares no transcript; `Shape` compares only the properties of JSON bodies; see [a live service](#a-live-service-and-variants) and [shapes](#shapes-properties-without-values) |
 | `Variant` | `--variant <name>` | compares with `{file}.{variant}.verified.responses`; see [a live service](#a-live-service-and-variants) |
 | `ReadOnly` | `--read-only` | refuses any request that is not GET, HEAD or OPTIONS unless it carries `# @readonly`; see [read-only runs](#read-only-runs) |
+| `Scope` | `--allow`, `--write-path`, `--write-field` | refuses a request outside the hosts, write paths and write body fields before it is sent; see [scoping a run](#scoping-a-run-to-one-target) |
 | `Features`, `BuildType`, `Env` | | what `# @requires` is judged against; see [files that apply](#files-that-apply-to-some-services) |
 
 `HttpSnapshotOptions.Headers` chooses headers for `MatchHttpSnapshot` and `RenderAsync`; `HttpSnapshotOptions.Shape` writes the

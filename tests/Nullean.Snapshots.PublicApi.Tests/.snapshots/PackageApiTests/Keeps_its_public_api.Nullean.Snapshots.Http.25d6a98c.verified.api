@@ -1,5 +1,5 @@
 assembly Nullean.Snapshots.Http
-using Nullean.HttpFileParser: HttpFileContext, HttpFileExchange, HttpFileMetadata, HttpFileRunResult
+using Nullean.HttpFileParser: HttpFileContext, HttpFileExchange, HttpFileMetadata, HttpFileRunResult, HttpRunScope
 using Nullean.Snapshots: SnapshotComparison, SnapshotOptions, SnapshotResult
 using struct Nullean.Snapshots: TranscriptMode
 using Nullean.Snapshots.Differences: DifferenceFacts, IRuleTarget, RuleTargets, RuleToken, SiteComparisonResult
@@ -66,6 +66,7 @@ namespace Nullean.Snapshots.Http
     Func<HttpFileExchange, string?>? Oracle { get; init; }
     Random? Random { get; init; }
     bool ReadOnly { get; init; }
+    HttpRunScope? Scope { get; init; }
     Func<string, string?>? Secrets { get; init; }
     Assembly? SecretsAssembly { get; init; }
     TimeProvider TimeProvider { get; init; }

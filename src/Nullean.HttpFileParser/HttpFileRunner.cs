@@ -56,7 +56,7 @@ public static class HttpFileRunner
 		{
 			foreach (var request in file.Requests)
 			{
-				// A refused write in a read-only run is never continued past, whatever the request says.
+				// A refused write in a read-only run (and a request outside the scope, see RunCaseAsync) is never continued past, whatever the request says.
 				var stops = !request.Directives.ContinueOnFailure || (options.ReadOnly && RefusedAsWrite(request) is not null);
 				List<HttpFileCase> cases;
 				try
@@ -90,7 +90,7 @@ public static class HttpFileRunner
 						continue;
 					// Every case of an @each request reports its own failure; @continue-on-failure goes on with the next case.
 					failures.Add(failure);
-					if (stops)
+					if (stops || failure.Refusal)
 					{
 						stopped = true;
 						break;
@@ -134,7 +134,9 @@ public static class HttpFileRunner
 		}
 		catch (ResolveException e)
 		{
-			return Fail(file, request, e.Line, e.Message, null, resolver, label);
+			var failure = Fail(file, request, e.Line, e.Message, null, resolver, label);
+			failure.Refusal = e.Refusal;
+			return failure;
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -160,6 +162,13 @@ public static class HttpFileRunner
 		{
 			return Fail(file, request, request.Line, Describe(e), e, resolver, label);
 		}
+	}
+
+	/// <summary>Fails the run before <paramref name="outgoing"/> is sent when it is outside <see cref="HttpFileRunOptions.Scope"/>.</summary>
+	private static void CheckScope(HttpFileRequest request, Outgoing outgoing, HttpFileRunOptions options)
+	{
+		if (options.Scope?.Check(outgoing.Method, outgoing.Uri, outgoing.Body, request.Directives.ReadOnly) is { } refusal)
+			throw new ResolveException(request.Line, refusal) { Refusal = true };
 	}
 
 	/// <summary>Why a read-only run does not send <paramref name="request"/>; <see langword="null"/> when it may be sent.</summary>
@@ -263,6 +272,7 @@ public static class HttpFileRunner
 	)
 	{
 		var outgoing = await ResolveAsync(request, client, resolver, ct).ConfigureAwait(false);
+		CheckScope(request, outgoing, options);
 		var first = outgoing;
 
 		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -306,6 +316,7 @@ public static class HttpFileRunner
 				var target = location.IsAbsoluteUri ? location : new Uri(outgoing.Uri, location);
 				redirects.Add(new HttpRedirect(status, target));
 				outgoing = Redirect(outgoing, status, target);
+				CheckScope(request, outgoing, options);
 				continue;
 			}
 

@@ -74,6 +74,12 @@ public sealed class HttpFileSnapshotOptions
 	public bool ReadOnly { get; init; }
 
 	/// <summary>
+	/// Limits where the run may send: a request whose host is not allowed, or a write whose path or body fields are outside
+	/// the resource scope, is not sent and fails the run. <see langword="null"/> restricts nothing. See <see cref="HttpRunScope"/>.
+	/// </summary>
+	public HttpRunScope? Scope { get; init; }
+
+	/// <summary>
 	/// Compares with <c>{file}.{variant}.verified.responses</c> instead of <c>{file}.verified.responses</c>, for output
 	/// that legitimately differs per environment or flag set. Letters, digits, <c>.</c>, <c>-</c> and <c>_</c>.
 	/// </summary>
@@ -307,6 +313,7 @@ public static partial class HttpFileSnapshot
 				Random = options.Random,
 				ReadOnly = options.ReadOnly,
 				Oracle = options.Oracle,
+				Scope = options.Scope,
 			},
 			cancellationToken
 		).ConfigureAwait(false);

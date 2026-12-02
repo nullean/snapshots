@@ -8,6 +8,9 @@ namespace Nullean.HttpFileParser;
 internal sealed class ResolveException(int line, string message) : Exception(message)
 {
 	public int Line { get; } = line;
+
+	/// <summary>A refusal by the run's scope: never continued past, whatever <c>@continue-on-failure</c> says.</summary>
+	public bool Refusal { get; init; }
 }
 
 /// <summary>Resolves <c>{{ }}</c> references during a run, recording every sensitive value it hands out.</summary>

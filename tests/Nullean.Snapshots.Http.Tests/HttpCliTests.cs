@@ -40,7 +40,10 @@ public class HttpCliTests
 			string[]? headers = null,
 			string? variant = null,
 			string? transcript = null,
-			bool readOnly = false
+			bool readOnly = false,
+			string[]? allow = null,
+			string[]? writePath = null,
+			string[]? writeField = null
 		) =>
 			new HttpCli(
 				P.Fs,
@@ -53,7 +56,7 @@ public class HttpCliTests
 					return Task.FromResult(Transcript!(file));
 				},
 				k => Env.GetValueOrDefault(k)
-			).RunAsync(patterns, environment, variables, CancellationToken.None, headers, variant, transcript, readOnly);
+			).RunAsync(patterns, environment, variables, CancellationToken.None, headers, variant, transcript, readOnly, allow, writePath, writeField);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
 
@@ -85,6 +88,40 @@ public class HttpCliTests
 		(await run.Invoke(["http/shop.http"], transcript: "off")).Should().Be(0);
 
 		run.Output.Should().Contain("known fault   GET {{host}}/a @known-fault #12: @expect status 200 failed: the response was 500\n").And.Contain("ok   ");
+	}
+
+	[Test]
+	public async Task TheScopeFlagsReachTheRunner()
+	{
+		var run = new Run();
+
+		await run.Invoke(["http/shop.http"], allow: ["shop.test", "*.shop.test"], writePath: ["/run1-*/**"], writeField: ["$.index=run1-*"]);
+
+		var scope = run.Ran.Should().ContainSingle().Which.Options.Scope!;
+		scope.Hosts.Should().Equal("shop.test", "*.shop.test");
+		scope.WritePaths.Should().Equal("/run1-*/**");
+		scope.WriteFields.Should().ContainSingle().Which.Pattern.Should().Be("run1-*");
+	}
+
+	[Test]
+	public async Task WithoutScopeFlagsTheRunnerGetsNoScope()
+	{
+		var run = new Run();
+
+		await run.Invoke(["http/shop.http"]);
+
+		run.Ran.Should().ContainSingle().Which.Options.Scope.Should().BeNull();
+	}
+
+	[Test]
+	public async Task ABadWriteFieldIsAUsageErrorAndNothingRuns()
+	{
+		var run = new Run();
+
+		(await run.Invoke(["http/shop.http"], writeField: ["$.index"])).Should().Be(2);
+
+		run.Error.Should().Be("Error: --write-field '$.index' is not path=pattern, such as '$.index=prefix-run1-*'\n");
+		run.Ran.Should().BeEmpty();
 	}
 
 	[Test]

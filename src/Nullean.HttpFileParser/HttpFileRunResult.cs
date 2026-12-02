@@ -175,6 +175,8 @@ public sealed class HttpFileRunFailure
 	/// <summary>The label of the <c>@each</c> case that failed; <see langword="null"/> when the request has none.</summary>
 	public string? Case { get; }
 
+	internal bool Refusal { get; set; }
+
 	/// <summary>The 1-based line of the problem: the reference that could not be resolved, else the request line.</summary>
 	public int Line { get; }
 

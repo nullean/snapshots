@@ -118,6 +118,7 @@ public static partial class HttpFileSnapshot
 			Random = run.Random,
 			Transcript = mode,
 			ReadOnly = run.ReadOnly,
+			Scope = run.Scope,
 			Features = run.Features,
 			BuildType = run.BuildType,
 			Env = run.Env,
