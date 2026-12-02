@@ -1,16 +1,16 @@
-# External processes
+# Process snapshots
 
 Run any other tool, such as a TLS scanner or a protocol conformance suite, and pin what it did like every other check:
 
 ```csharp
 using Nullean.Snapshots;
 
-var result = await ExternalSnapshot.RunAsync(new ExternalCommand("openssl", ["s_client", "-connect", "localhost:8443", "-tls1_2"])
+var result = await ProcessSnapshot.RunAsync(new ProcessCommand("openssl", ["s_client", "-connect", "localhost:8443", "-tls1_2"])
 {
     Timeout = TimeSpan.FromSeconds(30),
 });
 
-result.Render().Should().MatchSnapshot(ExternalSnapshot.Format);   // .verified.external
+result.Render().Should().MatchSnapshot(ProcessSnapshot.Format);   // .verified.process
 ```
 
 The command is a file name and a list of arguments, never one shell string: no shell runs, so nothing is split, quoted,
@@ -40,20 +40,20 @@ The library captures; **you reduce.** Raw tool output is rarely the same twice (
 addresses), and the argument list is part of the snapshot, so keep secrets out of it. Pin a short summary of what you care about:
 
 ```csharp
-ExternalSnapshot.Render(result, text => string.Join('\n', text.Split('\n').Where(l => l.StartsWith("Protocol", StringComparison.Ordinal))))
+ProcessSnapshot.Render(result, text => string.Join('\n', text.Split('\n').Where(l => l.StartsWith("Protocol", StringComparison.Ordinal))))
 ```
 
 `reduce` runs on each stream. Scrubbers (`SnapshotOptions.Scrub`, `Scrubbers.Guids`) apply as for any snapshot.
 
 ## From the command line
 
-`snap external run` does the same without a test, for a check that is not .NET code. `--snapshot` says where the result is
+`snap process run` does the same without a test, for a check that is not .NET code. `--snapshot` says where the result is
 pinned (a path inside a test project; its name keys the verified file) and the command follows `--`:
 
 ```sh
-snap external run --snapshot tests/Shop.Tests/external/tls12.external --timeout 30 -- openssl s_client -connect localhost:8443 -tls1_2
+snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -connect localhost:8443 -tls1_2
 ```
 
-`--cwd`, `--env name=value` (repeatable) and `--variant` (`{name}.{variant}.verified.external`) are the other options. Like
+`--cwd`, `--env name=value` (repeatable) and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
 `snap http run` it writes a received file for `snap review`, never accepts, and never writes the run manifest. Exit codes:
 0 matches, 1 differs or is new, 2 usage. To reduce the output, run a wrapper script that prints the summary.

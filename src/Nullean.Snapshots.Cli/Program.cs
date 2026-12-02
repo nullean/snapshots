@@ -6,12 +6,12 @@ app.MapRoot(RootCommand.Review);
 app.Map<SnapCommands>();
 app.MapNamespace<JourneyCommands>("journey");
 app.MapNamespace<HttpCommands>("http");
-app.MapNamespace<ExternalCommands>("external");
+app.MapNamespace<ProcessCommands>("process");
 
-// The parser has no '--': what follows one in 'snap external run' is the program and its arguments, dashes and all.
-if (args is ["external", "run", ..] && Array.IndexOf(args, "--") is var split and > 1)
+// The parser has no '--': what follows one in 'snap process run' is the program and its arguments, dashes and all.
+if (args is ["process", "run", ..] && Array.IndexOf(args, "--") is var split and > 1)
 {
-	ExternalCommands.Trailing = args[(split + 1)..];
+	ProcessCommands.Trailing = args[(split + 1)..];
 	args = args[..split];
 }
 

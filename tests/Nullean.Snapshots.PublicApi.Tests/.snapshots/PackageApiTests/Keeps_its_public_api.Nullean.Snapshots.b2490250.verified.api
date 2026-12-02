@@ -53,6 +53,46 @@ namespace Nullean.Snapshots
     const int MaxLineLength = 500
     static IReadOnlyList<IReadOnlyList<string>> Hunks(string expected, string actual, int context = 3)
 
+  sealed record ProcessCommand : IEquatable<ProcessCommand>
+    ProcessCommand(string FileName, IReadOnlyList<string> Arguments)
+    IReadOnlyList<string> Arguments { get; init; }
+    IReadOnlyDictionary<string, string?>? Environment { get; init; }
+    string FileName { get; init; }
+    string? Input { get; init; }
+    TimeSpan Timeout { get; init; }
+    string? WorkingDirectory { get; init; }
+    ProcessCommand <Clone>$()
+    void Deconstruct(out string FileName, out IReadOnlyList<string> Arguments)
+    bool Equals(ProcessCommand? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    override string ToString()
+    static bool operator ==(ProcessCommand? left, ProcessCommand? right)
+    static bool operator !=(ProcessCommand? left, ProcessCommand? right)
+
+  sealed record ProcessResult : IEquatable<ProcessResult>
+    ProcessResult(ProcessCommand Command, int? ExitCode, string StandardOutput, string StandardError, bool TimedOut, string? StartFailure = null)
+    ProcessCommand Command { get; init; }
+    int? ExitCode { get; init; }
+    string StandardError { get; init; }
+    string StandardOutput { get; init; }
+    string? StartFailure { get; init; }
+    bool TimedOut { get; init; }
+    ProcessResult <Clone>$()
+    void Deconstruct(out ProcessCommand Command, out int? ExitCode, out string StandardOutput, out string StandardError, out bool TimedOut, out string? StartFailure)
+    bool Equals(ProcessResult? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    string Render()
+    override string ToString()
+    static bool operator ==(ProcessResult? left, ProcessResult? right)
+    static bool operator !=(ProcessResult? left, ProcessResult? right)
+
+  static class ProcessSnapshot
+    static SnapshotFormat Format { get; }
+    static string Render(ProcessResult result, Func<string, string>? reduce = null)
+    static Task<ProcessResult> RunAsync(ProcessCommand command, CancellationToken cancellationToken = default)
+
   static class Scrubbers
     static string DateTimes(string text)
     static string Guids(string text)

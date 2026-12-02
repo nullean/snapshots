@@ -4,7 +4,7 @@ using Nullean.Argh;
 namespace Nullean.Snapshots.Cli;
 
 /// <summary>
-/// <c>snap external run</c>: runs a program with an explicit argument list and compares what it did (exit code, stdout,
+/// <c>snap process run</c>: runs a program with an explicit argument list and compares what it did (exit code, stdout,
 /// stderr) with the verified snapshot named by <c>--snapshot</c>, as a test would. It writes received files like a test,
 /// but never accepts and never writes the run manifest.
 /// </summary>
@@ -14,12 +14,12 @@ namespace Nullean.Snapshots.Cli;
 /// <param name="error">Where usage errors go.</param>
 /// <param name="run">Runs the command; the process runner in the CLI, a fake in tests.</param>
 /// <param name="getVariable">Reads environment variables.</param>
-internal sealed class ExternalCli(
+internal sealed class ProcessCli(
 	IFileSystem fileSystem,
 	string root,
 	TextWriter output,
 	TextWriter error,
-	Func<ExternalCommand, CancellationToken, Task<ExternalResult>> run,
+	Func<ProcessCommand, CancellationToken, Task<ProcessResult>> run,
 	Func<string, string?> getVariable
 )
 {
@@ -37,13 +37,13 @@ internal sealed class ExternalCli(
 	{
 		if (command.Count == 0)
 		{
-			error.WriteLine("Error: name the command to run, after '--': snap external run --snapshot <file> -- <command> [args...].");
+			error.WriteLine("Error: name the command to run, after '--': snap process run --snapshot <file> -- <command> [args...].");
 			return ExitCode.Usage;
 		}
 
 		if (string.IsNullOrWhiteSpace(snapshot))
 		{
-			error.WriteLine("Error: --snapshot names where the result is pinned, such as tests/Shop.Tests/external/tls12.external.");
+			error.WriteLine("Error: --snapshot names where the result is pinned, such as tests/Shop.Tests/process/tls12.process.");
 			return ExitCode.Usage;
 		}
 
@@ -74,7 +74,7 @@ internal sealed class ExternalCli(
 
 		if (getVariable(SnapshotEnvironment.AcceptVariable) is { Length: > 0 })
 			error.WriteLine(
-				$"{SnapshotEnvironment.AcceptVariable} is ignored: 'snap external run' never accepts. Review with 'snap review' or accept with 'snap accept'."
+				$"{SnapshotEnvironment.AcceptVariable} is ignored: 'snap process run' never accepts. Review with 'snap review' or accept with 'snap accept'."
 			);
 
 		var projects = new SnapshotProjectResolver(fileSystem);
@@ -86,7 +86,7 @@ internal sealed class ExternalCli(
 		);
 		var file = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, snapshot));
 		var result = await run(
-			new ExternalCommand(command[0], [.. command.Skip(1)])
+			new ProcessCommand(command[0], [.. command.Skip(1)])
 			{
 				Timeout = TimeSpan.FromSeconds(timeoutSeconds),
 				WorkingDirectory = cwd is null ? null : fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, cwd)),
@@ -97,7 +97,7 @@ internal sealed class ExternalCli(
 		SnapshotResult compared;
 		try
 		{
-			compared = engine.MatchFile(result.Render(), ExternalSnapshot.Format, file, null, null, variant);
+			compared = engine.MatchFile(result.Render(), ProcessSnapshot.Format, file, null, null, variant);
 		}
 		catch (ArgumentException e)
 		{
@@ -119,25 +119,25 @@ internal sealed class ExternalCli(
 }
 
 /// <summary>Run an external program and pin what it did.</summary>
-internal sealed class ExternalCommands
+internal sealed class ProcessCommands
 {
 	/// <summary>The program and arguments after '--', which the parser cannot read; set by Program before it runs.</summary>
 	internal static string[]? Trailing { get; set; }
 
 	/// <summary>
 	/// Run a program with an explicit argument list (no shell) and compare its exit code, stdout and stderr with the
-	/// verified snapshot given by --snapshot, as a test does. Put the command after '--' (without it the command's own arguments cannot start with a dash): snap external run --snapshot
-	/// tests/Shop.Tests/external/tls12.external -- openssl s_client -tls1_2. A non-zero exit code of the program is
+	/// verified snapshot given by --snapshot, as a test does. Put the command after '--' (without it the command's own arguments cannot start with a dash): snap process run --snapshot
+	/// tests/Shop.Tests/process/tls12.process -- openssl s_client -tls1_2. A non-zero exit code of the program is
 	/// pinned, not a failure; output that varies run to run must be reduced by the command itself (for example a wrapper
 	/// script that prints a summary). On the timeout the program's process tree is killed and the result says so. Writes
 	/// received files for 'snap review'; never accepts. Exit codes: 0 matches, 1 differs, 2 usage.
 	/// </summary>
 	/// <param name="command">The program and its arguments, after '--'.</param>
-	/// <param name="snapshot">Where the result is pinned: a path in a test project, relative to the root; its name keys the verified file, e.g. tests/Shop.Tests/external/tls12.external. Required.</param>
+	/// <param name="snapshot">Where the result is pinned: a path in a test project, relative to the root; its name keys the verified file, e.g. tests/Shop.Tests/process/tls12.process. Required.</param>
 	/// <param name="timeout">Seconds the program may run before it is killed. Default: 60.</param>
 	/// <param name="cwd">The folder to run the program in, relative to the root. Defaults to the root.</param>
 	/// <param name="env">An environment variable for the program as name=value (repeatable).</param>
-	/// <param name="variant">Compare with {name}.{variant}.verified.external, for output that differs per environment.</param>
+	/// <param name="variant">Compare with {name}.{variant}.verified.process, for output that differs per environment.</param>
 	/// <param name="root">The folder --snapshot and --cwd are relative to. Defaults to the current folder.</param>
 	public static async Task<int> Run(
 		[Argument] string[] command,
@@ -149,12 +149,12 @@ internal sealed class ExternalCommands
 		string? root = null
 	)
 	{
-		var cli = new ExternalCli(
+		var cli = new ProcessCli(
 			new FileSystem(),
 			root ?? Directory.GetCurrentDirectory(),
 			Console.Out,
 			Console.Error,
-			ExternalSnapshot.RunAsync,
+			ProcessSnapshot.RunAsync,
 			Environment.GetEnvironmentVariable
 		);
 		return await cli.RunAsync(Trailing ?? command, snapshot, timeout, cwd, env, variant, CancellationToken.None).ConfigureAwait(false);

@@ -5,15 +5,15 @@ using TUnit.Core.Enums;
 namespace Nullean.Snapshots.Tests;
 
 /// <summary>Runs real processes through <c>sh</c>, so the whole class is for Unix; Windows runs the pure rendering tests.</summary>
-public class ExternalProcessTests
+public class ProcessSnapshotTests
 {
-	private static ExternalCommand Sh(string script, TimeSpan? timeout = null) => new("sh", ["-c", script]) { Timeout = timeout ?? TimeSpan.FromSeconds(30) };
+	private static ProcessCommand Sh(string script, TimeSpan? timeout = null) => new("sh", ["-c", script]) { Timeout = timeout ?? TimeSpan.FromSeconds(30) };
 
 	[Test]
 	[ExcludeOn(OS.Windows)]
 	public async Task CapturesStdoutStderrAndExitCode()
 	{
-		var result = await ExternalSnapshot.RunAsync(Sh("echo out; echo err >&2; exit 3"));
+		var result = await ProcessSnapshot.RunAsync(Sh("echo out; echo err >&2; exit 3"));
 
 		result.ExitCode.Should().Be(3);
 		result.StandardOutput.Should().Be("out\n");
@@ -27,7 +27,7 @@ public class ExternalProcessTests
 	public async Task ArgumentsArePassedAsAListWithoutAShell()
 	{
 		// A shell would expand $HOME, split on spaces and glob the star; an argument list keeps each one as it is.
-		var result = await ExternalSnapshot.RunAsync(new("printf", ["[%s]\n", "a b", "$HOME", "*", "", "it's \"quoted\""]));
+		var result = await ProcessSnapshot.RunAsync(new("printf", ["[%s]\n", "a b", "$HOME", "*", "", "it's \"quoted\""]));
 
 		result.StandardOutput.Should().Be("[a b]\n[$HOME]\n[*]\n[]\n[it's \"quoted\"]\n");
 	}
@@ -36,7 +36,7 @@ public class ExternalProcessTests
 	[ExcludeOn(OS.Windows)]
 	public async Task StdinWorkingDirectoryAndEnvironmentAreApplied()
 	{
-		var folder = Directory.CreateTempSubdirectory("snap-external-");
+		var folder = Directory.CreateTempSubdirectory("snap-process-");
 		try
 		{
 			var command = Sh("read line; echo \"$line $GREETING\"; touch here") with
@@ -46,7 +46,7 @@ public class ExternalProcessTests
 				Environment = new Dictionary<string, string?> { ["GREETING"] = "hi" },
 			};
 
-			var result = await ExternalSnapshot.RunAsync(command);
+			var result = await ProcessSnapshot.RunAsync(command);
 
 			result.StandardOutput.Should().Be("in hi\n");
 			File.Exists(Path.Combine(folder.FullName, "here")).Should().BeTrue();
@@ -61,13 +61,13 @@ public class ExternalProcessTests
 	[ExcludeOn(OS.Windows)]
 	public async Task ATimeoutKillsTheWholeProcessTree()
 	{
-		var marker = Path.Combine(Path.GetTempPath(), "snap-external-" + Guid.NewGuid().ToString("N"));
+		var marker = Path.Combine(Path.GetTempPath(), "snap-process-" + Guid.NewGuid().ToString("N"));
 		try
 		{
 			// The grandchild would create the marker after 3 seconds; it holds the pipes open, so a kill of only the
 			// shell would also leave the run hanging.
 			var watch = Stopwatch.StartNew();
-			var result = await ExternalSnapshot.RunAsync(Sh($"echo started; (sleep 3; touch '{marker}') & sleep 30", TimeSpan.FromMilliseconds(700)));
+			var result = await ProcessSnapshot.RunAsync(Sh($"echo started; (sleep 3; touch '{marker}') & sleep 30", TimeSpan.FromMilliseconds(700)));
 			watch.Stop();
 
 			result.TimedOut.Should().BeTrue();
@@ -92,7 +92,7 @@ public class ExternalProcessTests
 		using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
 		var watch = Stopwatch.StartNew();
 
-		var act = async () => await ExternalSnapshot.RunAsync(Sh("sleep 30"), cts.Token);
+		var act = async () => await ProcessSnapshot.RunAsync(Sh("sleep 30"), cts.Token);
 
 		await act.Should().ThrowAsync<OperationCanceledException>();
 		watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
@@ -101,7 +101,7 @@ public class ExternalProcessTests
 	[Test]
 	public async Task AMissingExecutableIsAResultNotAnException()
 	{
-		var result = await ExternalSnapshot.RunAsync(new("snap-no-such-program-" + Guid.NewGuid().ToString("N"), ["x"]));
+		var result = await ProcessSnapshot.RunAsync(new("snap-no-such-program-" + Guid.NewGuid().ToString("N"), ["x"]));
 
 		result.StartFailure.Should().NotBeNull();
 		result.ExitCode.Should().BeNull();
@@ -111,10 +111,10 @@ public class ExternalProcessTests
 	[Test]
 	public void RenderOmitsEmptyStreamsQuotesAndReducesOutput()
 	{
-		var result = new ExternalResult(new("tool", ["--name", "two words", ""]), 0, "noise 1\nkeep me\nnoise 2\r\n", string.Empty, false);
+		var result = new ProcessResult(new("tool", ["--name", "two words", ""]), 0, "noise 1\nkeep me\nnoise 2\r\n", string.Empty, false);
 
 		result.Render().Should().Be("## tool --name \"two words\" \"\"\nexit: 0\n\n--- stdout\nnoise 1\nkeep me\nnoise 2\n");
-		ExternalSnapshot
+		ProcessSnapshot
 			.Render(result, text => string.Join('\n', text.Split('\n').Where(l => l.StartsWith("keep", StringComparison.Ordinal))))
 			.Should()
 			.Be("## tool --name \"two words\" \"\"\nexit: 0\n\n--- stdout\nkeep me\n");
@@ -123,18 +123,18 @@ public class ExternalProcessTests
 	[Test]
 	public void ANonPositiveTimeoutIsRefused()
 	{
-		var act = async () => await ExternalSnapshot.RunAsync(new("x", []) { Timeout = TimeSpan.Zero });
+		var act = async () => await ProcessSnapshot.RunAsync(new("x", []) { Timeout = TimeSpan.Zero });
 
 		act.Should().ThrowAsync<ArgumentException>();
 	}
 
 	[Test]
 	[ExcludeOn(OS.Windows)]
-	public async Task ARunPinsAsAnExternalSnapshotFile()
+	public async Task ARunPinsAsAProcessSnapshotFile()
 	{
-		var result = await ExternalSnapshot.RunAsync(Sh("echo hello; echo careful >&2; exit 2"));
+		var result = await ProcessSnapshot.RunAsync(Sh("echo hello; echo careful >&2; exit 2"));
 
-		result.Render().Should().MatchSnapshot(ExternalSnapshot.Format);
+		result.Render().Should().MatchSnapshot(ProcessSnapshot.Format);
 	}
 
 	[Test]
@@ -142,13 +142,13 @@ public class ExternalProcessTests
 	public async Task ARunIsPinnedLikeAnyOtherSnapshot()
 	{
 		var p = new TestProject();
-		var file = p.Fs.Path.Combine(p.Project.Directory, "external", "probe.external");
-		var result = await ExternalSnapshot.RunAsync(Sh("echo one; exit 1"));
-		p.Fs.AddFile(p.VerifiedFile("external/probe", "external"), new(result.Render()));
+		var file = p.Fs.Path.Combine(p.Project.Directory, "process", "probe.process");
+		var result = await ProcessSnapshot.RunAsync(Sh("echo one; exit 1"));
+		p.Fs.AddFile(p.VerifiedFile("process/probe", "process"), new(result.Render()));
 
-		p.Engine.MatchFile(result.Render(), ExternalSnapshot.Format, file, null, null).Passed.Should().BeTrue();
-		var changed = await ExternalSnapshot.RunAsync(Sh("echo two; exit 1"));
-		var failed = p.Engine.MatchFile(changed.Render(), ExternalSnapshot.Format, file, null, null);
+		p.Engine.MatchFile(result.Render(), ProcessSnapshot.Format, file, null, null).Passed.Should().BeTrue();
+		var changed = await ProcessSnapshot.RunAsync(Sh("echo two; exit 1"));
+		var failed = p.Engine.MatchFile(changed.Render(), ProcessSnapshot.Format, file, null, null);
 		failed.Passed.Should().BeFalse();
 		failed.FailureMessage.Should().Contain("-one").And.Contain("+two");
 	}

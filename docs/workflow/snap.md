@@ -152,15 +152,21 @@ failed (a connection refused, a timeout, an unresolved variable), 2 usage or a p
 `.http` file, environment file or user secrets file could not be read. An error status such as 404 is a response, not
 a failure.
 
+<<<<<<< HEAD
 `snap http load` offers load to the service the same files call, and is described [below](#load-over-http-files).
 
 ## External processes
+||||||| parent of 7b153a2 (Rename snap external run to snap process run)
+## External processes
+=======
+## Process snapshots
+>>>>>>> 7b153a2 (Rename snap external run to snap process run)
 
-`snap external run` runs a program with an explicit argument list (no shell) and compares its exit code, stdout and
-stderr with a verified file, as a test would; see [external processes](../formats/external.md):
+`snap process run` runs a program with an explicit argument list (no shell) and compares its exit code, stdout and
+stderr with a verified file, as a test would; see [process snapshots](../formats/process.md):
 
 ```sh
-snap external run --snapshot tests/Shop.Tests/external/tls12.external --timeout 30 -- openssl s_client -tls1_2
+snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -tls1_2
 ```
 
 The command goes after `--`. It writes received files for `snap review`, never accepts and never writes the run manifest.

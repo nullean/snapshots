@@ -8,7 +8,7 @@ namespace Nullean.Snapshots;
 /// <summary>An external program to run: the executable and its arguments as a list, never one shell string.</summary>
 /// <param name="FileName">The executable, looked up on the <c>PATH</c> when it has no directory.</param>
 /// <param name="Arguments">Each argument as the program receives it. No shell runs, so no quoting, globbing or expansion applies.</param>
-public sealed record ExternalCommand(string FileName, IReadOnlyList<string> Arguments)
+public sealed record ProcessCommand(string FileName, IReadOnlyList<string> Arguments)
 {
 	/// <summary>The folder to run in; the current folder when <see langword="null"/>.</summary>
 	public string? WorkingDirectory { get; init; }
@@ -30,8 +30,8 @@ public sealed record ExternalCommand(string FileName, IReadOnlyList<string> Argu
 /// <param name="StandardError">Everything it wrote to standard error, decoded as UTF-8.</param>
 /// <param name="TimedOut">Whether the timeout killed it.</param>
 /// <param name="StartFailure">Why it could not start, such as a missing executable; <see langword="null"/> when it started.</param>
-public sealed record ExternalResult(
-	ExternalCommand Command,
+public sealed record ProcessResult(
+	ProcessCommand Command,
 	int? ExitCode,
 	string StandardOutput,
 	string StandardError,
@@ -52,16 +52,16 @@ public sealed record ExternalResult(
 	/// Protocol  : TLSv1.2
 	/// </code>
 	/// Raw output of most tools carries timestamps, ids and addresses. Reduce it to what you mean to pin with
-	/// <see cref="ExternalSnapshot.Render"/>, or scrub it with the snapshot options.
+	/// <see cref="ProcessSnapshot.Render"/>, or scrub it with the snapshot options.
 	/// </remarks>
-	public string Render() => ExternalSnapshot.Render(this);
+	public string Render() => ProcessSnapshot.Render(this);
 }
 
 /// <summary>Runs a program and pins what it did like any other snapshot.</summary>
-public static class ExternalSnapshot
+public static class ProcessSnapshot
 {
-	/// <summary>The <c>.external</c> format: plain text compared line by line.</summary>
-	public static SnapshotFormat Format { get; } = new ExternalSnapshotFormat();
+	/// <summary>The <c>.process</c> format: plain text compared line by line.</summary>
+	public static SnapshotFormat Format { get; } = new ProcessSnapshotFormat();
 
 	/// <summary>
 	/// Runs <paramref name="command"/> with its arguments as a list, captures stdout, stderr and the exit code, and
@@ -70,7 +70,7 @@ public static class ExternalSnapshot
 	/// too and throws.
 	/// </summary>
 	/// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-	public static async Task<ExternalResult> RunAsync(ExternalCommand command, CancellationToken cancellationToken = default)
+	public static async Task<ProcessResult> RunAsync(ProcessCommand command, CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(command);
 		ArgumentException.ThrowIfNullOrWhiteSpace(command.FileName);
@@ -106,7 +106,7 @@ public static class ExternalSnapshot
 		}
 		catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
 		{
-			return new ExternalResult(command, null, string.Empty, string.Empty, false, e.Message);
+			return new ProcessResult(command, null, string.Empty, string.Empty, false, e.Message);
 		}
 
 		var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
@@ -139,7 +139,7 @@ public static class ExternalSnapshot
 		await Task.WhenAny(Task.WhenAll(output, error), Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
 		var stdout = output.IsCompletedSuccessfully ? output.Result : string.Empty;
 		var stderr = error.IsCompletedSuccessfully ? error.Result : string.Empty;
-		return new ExternalResult(command, timedOut ? null : process.ExitCode, stdout, stderr, timedOut);
+		return new ProcessResult(command, timedOut ? null : process.ExitCode, stdout, stderr, timedOut);
 	}
 
 	private static void Kill(Process process)
@@ -155,13 +155,13 @@ public static class ExternalSnapshot
 		}
 	}
 
-	/// <summary>Renders <paramref name="result"/> as snapshot text. See <see cref="ExternalResult.Render"/>.</summary>
+	/// <summary>Renders <paramref name="result"/> as snapshot text. See <see cref="ProcessResult.Render"/>.</summary>
 	/// <param name="result">What the program did.</param>
 	/// <param name="reduce">
 	/// Turns each of stdout and stderr into the text to pin, such as a summary of the lines that matter; the output as it
 	/// is when <see langword="null"/>.
 	/// </param>
-	public static string Render(ExternalResult result, Func<string, string>? reduce = null)
+	public static string Render(ProcessResult result, Func<string, string>? reduce = null)
 	{
 		ArgumentNullException.ThrowIfNull(result);
 		var text = new StringBuilder();
@@ -185,7 +185,7 @@ public static class ExternalSnapshot
 		text.Append("\n--- ").Append(name).Append('\n').Append(content).Append('\n');
 	}
 
-	private static string CommandLine(ExternalCommand command) => string.Join(' ', new[] { command.FileName }.Concat(command.Arguments).Select(Quote));
+	private static string CommandLine(ProcessCommand command) => string.Join(' ', new[] { command.FileName }.Concat(command.Arguments).Select(Quote));
 
 	private static string Quote(string value) =>
 		value.Length > 0 && !value.Any(c => char.IsWhiteSpace(c) || c is '"' or '\\')
@@ -197,11 +197,11 @@ public static class ExternalSnapshot
 				.Replace("\r", "\\r", StringComparison.Ordinal) + "\"";
 }
 
-internal sealed class ExternalSnapshotFormat : SnapshotFormat
+internal sealed class ProcessSnapshotFormat : SnapshotFormat
 {
-	public override string Name => "External";
+	public override string Name => "Process";
 
-	public override string Extension => "external";
+	public override string Extension => "process";
 
 	public override SnapshotComparison Compare(string verified, string actual) =>
 		string.Equals(verified, actual, StringComparison.Ordinal)
