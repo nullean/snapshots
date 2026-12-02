@@ -39,6 +39,15 @@ public sealed class HttpFileRunOptions
 	/// </summary>
 	public bool ReadOnly { get; init; }
 
+	/// <summary>
+	/// An oracle run over every response, after the request's own <c>@expect</c> lines: a property that must hold where no
+	/// single response can be pinned (no 5xx, a well-formed error body, no leaked internals). Return a short reason when
+	/// the response breaks it, <see langword="null"/> when it holds. A reason fails the run like an unmet <c>@expect</c>, naming
+	/// the request and its <c>@each</c> case (<see cref="HttpFileExchange.Case"/>). The exchange holds raw wire data, and the
+	/// failure message is redacted, so a reason that quotes a secret is redacted too.
+	/// </summary>
+	public Func<HttpFileExchange, string?>? Oracle { get; init; }
+
 	/// <summary>How many redirects a request may follow before the run fails. Defaults to 10.</summary>
 	public int MaxRedirects { get; init; } = 10;
 }

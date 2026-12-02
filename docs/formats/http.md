@@ -169,6 +169,75 @@ Request stopped at http/tools.http:2: POST {{host}}/docs/_mcp
 @expect json $.result.tools[*].name contains "search_docs" failed: $.result.tools[*].name selected "ask_docs", "find_docs"
 ```
 
+## Generated cases
+
+One template can stand for many requests. `# @each` before a request binds a variable to each value in turn and sends
+the request once per value; several lines make a matrix (every combination, the last line varying fastest):
+
+```text
+# @each tool in "search_docs", "find_docs", "ask_docs"
+# @each limit in 0, 1, -1, 99999
+POST {{host}}/docs/_mcp
+Content-Type: application/json
+
+{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "{{tool}}", "arguments": {"limit": {{limit}}}}}
+```
+
+Values are comma separated: a bare word, or a JSON string (`"two words, a comma"`, `""` for empty). A data file holds
+the cases when there are many, or several variables vary together: a JSON array whose items are objects (keys named
+after the variables) or arrays (by position). Numbers, booleans and objects are written into the request as their
+JSON text, so a case can carry a whole body fragment. The path is relative to the `.http` file:
+
+```text
+# @each tool, arguments in file ./tool-cases.json
+POST {{host}}/docs/_mcp
+```
+
+```json
+[
+  { "tool": "search_docs", "arguments": { "query": "" }, "$case": "empty query" },
+  { "tool": "search_docs", "arguments": { "query": "a" } }
+]
+```
+
+Every case is a section of the transcript, headed by the request as written and a label, so a regression in case 37 is
+that section's diff and nothing else changes:
+
+```text
+## POST {{host}}/docs/_mcp [tool=search_docs, limit=-1]
+```
+
+The label is the case's `name=value` pairs (a value is cut to 40 characters, newlines become spaces), or the row's
+`$case` when it has one. The same data gives the same labels in the same order, so the verified file stays put; give
+rows a `$case` when their values are long or may be reordered. Two cases with one label are told apart by `#2`, `#3`.
+A case variable beats a variable of the same name from the file, the environment or `Variables`: otherwise every case
+would send the same request. `$randomInt` and `$guid` inside a case come from `Random`, so a seeded run repeats.
+
+A case that fails (an unmet `@expect`, a refused connection) stops the run at that case, as any request does.
+
+### An oracle for cases with no pinned value
+
+Fuzz-style cases have no single correct response, so the assertion is a property over every response. Set
+`Oracle` on the options: it runs after each response (after the request's own `@expect` lines), and returns a short
+reason when the response breaks the property, `null` when it holds. With `Transcript = TranscriptMode.Off` there is no
+verified file and the oracle is the only assertion; with the default mode the responses are pinned as well.
+
+```csharp
+var options = new HttpFileSnapshotOptions
+{
+	Transcript = TranscriptMode.Off,
+	Random = new Random(42),
+	Oracle = exchange => exchange.Response.StatusCode >= 500 ? "a server error" : null,
+};
+```
+
+The failure names the request and the case; the response is already in the transcript:
+
+```text
+Request stopped at http/fuzz.http:3: POST {{host}}/docs/_mcp [tool=search_docs, limit=-1]
+oracle: a server error
+```
+
 ## Read-only runs
 
 `ReadOnly = true` (`--read-only` on `snap http run`) is for a live service: a request whose method is not GET, HEAD or

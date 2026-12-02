@@ -55,41 +55,24 @@ public static class HttpFileRunner
 		{
 			foreach (var request in file.Requests)
 			{
-				if (options.ReadOnly && RefusedAsWrite(request) is { } refusal)
-				{
-					failure = Fail(file, request, request.Line, refusal, null, resolver);
-					break;
-				}
+				List<HttpFileCase> cases;
 				try
 				{
-					var exchange = await SendAsync(request, client, cookies, resolver, options, cancellationToken).ConfigureAwait(false);
-					exchanges.Add(exchange);
-					resolver.Completed(exchange);
-					failure = Unmet(file, request, exchange, resolver);
+					cases = HttpFileEach.Expand(request);
 				}
 				catch (ResolveException e)
 				{
-					failure = Fail(file, request, e.Line, e.Message, null, resolver);
+					failure = Fail(file, request, e.Line, e.Message, null, resolver, null);
+					break;
 				}
-				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+				foreach (var @case in cases)
 				{
-					throw;
+					resolver.Case = @case.Variables;
+					failure = await RunCaseAsync(file, request, @case, client, cookies, resolver, options, exchanges, cancellationToken).ConfigureAwait(false);
+					if (failure is not null)
+						break;
 				}
-				catch (OperationCanceledException e)
-				{
-					var limit = request.Directives.Timeout is { } t
-						? $"the @timeout of {t.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}s"
-						: "HttpClient.Timeout";
-					failure = Fail(file, request, request.Line, $"timed out ({limit})", e, resolver);
-				}
-				catch (HttpRequestException e)
-				{
-					failure = Fail(file, request, request.Line, Describe(e), e, resolver);
-				}
-				catch (Exception e) when (e is IOException or InvalidOperationException or UriFormatException or UnauthorizedAccessException or NotSupportedException or FormatException)
-				{
-					failure = Fail(file, request, request.Line, Describe(e), e, resolver);
-				}
+				resolver.Case = null;
 				if (failure is not null)
 					break;
 			}
@@ -102,25 +85,81 @@ public static class HttpFileRunner
 		return new HttpFileRunResult(file, exchanges, failure, [.. resolver.Sensitive]);
 	}
 
+	private static async Task<HttpFileRunFailure?> RunCaseAsync(
+		HttpFile file,
+		HttpFileRequest request,
+		HttpFileCase @case,
+		HttpClient client,
+		CookieContainer? cookies,
+		Resolver resolver,
+		HttpFileRunOptions options,
+		List<HttpFileExchange> exchanges,
+		CancellationToken cancellationToken
+	)
+	{
+		var label = @case.Label;
+		if (options.ReadOnly && RefusedAsWrite(request) is { } refusal)
+			return Fail(file, request, request.Line, refusal, null, resolver, label);
+		try
+		{
+			var exchange = await SendAsync(request, label, client, cookies, resolver, options, cancellationToken).ConfigureAwait(false);
+			exchanges.Add(exchange);
+			resolver.Completed(exchange);
+			return Unmet(file, request, exchange, resolver, options);
+		}
+		catch (ResolveException e)
+		{
+			return Fail(file, request, e.Line, e.Message, null, resolver, label);
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			throw;
+		}
+		catch (OperationCanceledException e)
+		{
+			var limit = request.Directives.Timeout is { } t
+				? $"the @timeout of {t.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}s"
+				: "HttpClient.Timeout";
+			return Fail(file, request, request.Line, $"timed out ({limit})", e, resolver, label);
+		}
+		catch (HttpRequestException e)
+		{
+			return Fail(file, request, request.Line, Describe(e), e, resolver, label);
+		}
+		catch (Exception e) when (e is IOException or InvalidOperationException or UriFormatException or UnauthorizedAccessException or NotSupportedException or FormatException)
+		{
+			return Fail(file, request, request.Line, Describe(e), e, resolver, label);
+		}
+	}
+
 	/// <summary>Why a read-only run does not send <paramref name="request"/>; <see langword="null"/> when it may be sent.</summary>
 	private static string? RefusedAsWrite(HttpFileRequest request) =>
 		request.Directives.ReadOnly || request.Method.ToUpperInvariant() is "GET" or "HEAD" or "OPTIONS"
 			? null
 			: $"not sent: a read-only run sends only GET, HEAD and OPTIONS requests, and this is {request.Method}. Put '# @readonly' before the request if it only reads";
 
-	/// <summary>The first <c>@expect</c> of <paramref name="request"/> that the response does not meet, as a failure.</summary>
-	private static HttpFileRunFailure? Unmet(HttpFile file, HttpFileRequest request, HttpFileExchange exchange, Resolver resolver)
+	/// <summary>The first <c>@expect</c> of <paramref name="request"/> that the response does not meet, else what the oracle objects to, as a failure.</summary>
+	private static HttpFileRunFailure? Unmet(HttpFile file, HttpFileRequest request, HttpFileExchange exchange, Resolver resolver, HttpFileRunOptions options)
 	{
 		foreach (var expectation in request.Directives.Expectations)
 		{
 			if (expectation.Check(exchange.Response) is { } problem)
-				return Fail(file, request, expectation.Line, problem, null, resolver);
+				return Fail(file, request, expectation.Line, problem, null, resolver, exchange.Case);
 		}
+		if (options.Oracle?.Invoke(exchange) is { } objection)
+			return Fail(file, request, request.Line, $"oracle: {objection}", null, resolver, exchange.Case);
 		return null;
 	}
 
-	private static HttpFileRunFailure Fail(HttpFile file, HttpFileRequest request, int line, string message, Exception? exception, Resolver resolver) =>
-		new(file.Path, request, line, HttpFileRunResult.Redact(message, HttpFileRunResult.SortForRedaction(resolver.Sensitive)), exception);
+	private static HttpFileRunFailure Fail(
+		HttpFile file,
+		HttpFileRequest request,
+		int line,
+		string message,
+		Exception? exception,
+		Resolver resolver,
+		string? @case
+	) => new(file.Path, request, line, HttpFileRunResult.Redact(message, HttpFileRunResult.SortForRedaction(resolver.Sensitive)), exception, @case);
 
 	private static string Describe(Exception e)
 	{
@@ -144,6 +183,7 @@ public static class HttpFileRunner
 
 	private static async Task<HttpFileExchange> SendAsync(
 		HttpFileRequest request,
+		string? @case,
 		HttpClient client,
 		CookieContainer? cookies,
 		Resolver resolver,
@@ -213,7 +253,7 @@ public static class HttpFileRunner
 			);
 			var sentHeaders = firstJar is null ? first.Headers : [.. first.Headers, new HttpHeaderField("Cookie", firstJar)];
 			var sent = new HttpFileSentRequest(first.Method, first.Uri, first.Version, sentHeaders, first.Body);
-			return new HttpFileExchange(request, sent, received, redirects);
+			return new HttpFileExchange(request, sent, received, redirects, @case);
 		}
 	}
 

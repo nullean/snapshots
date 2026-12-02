@@ -35,6 +35,9 @@ internal sealed class Resolver
 		_random = options.Random ?? new Random();
 	}
 
+	/// <summary>The variables of the <c>@each</c> case being run; they beat every other variable, or every case would send the same request.</summary>
+	public IReadOnlyDictionary<string, string>? Case { get; set; }
+
 	public IReadOnlyList<HttpSensitiveValue> Sensitive => _sensitiveInOrder;
 
 	public void Completed(HttpFileExchange exchange)
@@ -56,6 +59,8 @@ internal sealed class Resolver
 
 	private string ResolveVariable(string name, int line, int scopeLine)
 	{
+		if (Case is not null && Case.TryGetValue(name, out var fromCase))
+			return fromCase;
 		if (_options.Variables.TryGetValue(name, out var overridden))
 			return overridden;
 		var variable = FindFileVariable(_file, name, scopeLine);

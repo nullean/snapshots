@@ -50,6 +50,8 @@ internal static class HttpFileValidator
 
 		void CheckVariable(string name, int line, int scopeLine, int requestIndex)
 		{
+			if (requestIndex < file.Requests.Count && file.Requests[requestIndex].Directives.Each.Any(e => e.Names.Contains(name)))
+				return;
 			if (variables?.ContainsKey(name) == true)
 				return;
 			var variable = Resolver.FindFileVariable(file, name, scopeLine);
@@ -67,6 +69,11 @@ internal static class HttpFileValidator
 
 		foreach (var request in file.Requests)
 		{
+			foreach (var each in request.Directives.Each)
+			{
+				if (each.FullPath is not null && !File.Exists(each.FullPath))
+					Error(each.Line, $"@each data file '{each.FilePath}' does not exist ({each.FullPath})");
+			}
 			Check(request.Url, request.Line, request.Index);
 			foreach (var header in request.Headers)
 				Check(header.Template, request.Line, request.Index);

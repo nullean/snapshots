@@ -83,18 +83,26 @@ public sealed class HttpFileVariable
 	public override string ToString() => $"@{Name} = {Value}";
 }
 
-/// <summary>Per-request settings from comment lines before the request: <c>@no-redirect</c>, <c>@no-cookie-jar</c>, <c>@timeout</c>, <c>@readonly</c> and <c>@expect</c>.</summary>
+/// <summary>Per-request settings from comment lines before the request: <c>@no-redirect</c>, <c>@no-cookie-jar</c>, <c>@timeout</c>, <c>@readonly</c>, <c>@expect</c> and <c>@each</c>.</summary>
 public sealed class HttpFileDirectives
 {
-	internal static HttpFileDirectives None { get; } = new(false, false, null, false, []);
+	internal static HttpFileDirectives None { get; } = new(false, false, null, false, [], []);
 
-	internal HttpFileDirectives(bool noRedirect, bool noCookieJar, TimeSpan? timeout, bool readOnly, IReadOnlyList<HttpExpectation> expectations)
+	internal HttpFileDirectives(
+		bool noRedirect,
+		bool noCookieJar,
+		TimeSpan? timeout,
+		bool readOnly,
+		IReadOnlyList<HttpExpectation> expectations,
+		IReadOnlyList<HttpFileEach> each
+	)
 	{
 		NoRedirect = noRedirect;
 		NoCookieJar = noCookieJar;
 		Timeout = timeout;
 		ReadOnly = readOnly;
 		Expectations = expectations;
+		Each = each;
 	}
 
 	/// <summary>
@@ -110,6 +118,12 @@ public sealed class HttpFileDirectives
 	/// first that does not hold.
 	/// </summary>
 	public IReadOnlyList<HttpExpectation> Expectations { get; }
+
+	/// <summary>
+	/// <c>@each</c> lines, in file order: data sources that expand the request into a case per value (a matrix when there are
+	/// several). Each case runs the request with the names bound as variables and is its own section of the transcript.
+	/// </summary>
+	public IReadOnlyList<HttpFileEach> Each { get; }
 
 	/// <summary><c>@no-redirect</c>: a 3xx response is the result; the runner does not follow it.</summary>
 	public bool NoRedirect { get; }

@@ -47,6 +47,14 @@ public sealed class HttpFileSnapshotOptions
 	/// </summary>
 	public Uri? BaseUrl { get; init; }
 
+	/// <summary>
+	/// A property that must hold for every response, run after each request's <c>@expect</c> lines: return a short reason
+	/// when the response breaks it, <see langword="null"/> when it holds. For <c># @each</c> cases there is no single response to
+	/// pin; with <see cref="Transcript"/> set to <see cref="TranscriptMode.Off"/> the oracle is the only assertion.
+	/// A reason fails the run at that request and case.
+	/// </summary>
+	public Func<HttpFileExchange, string?>? Oracle { get; init; }
+
 	/// <summary>The clock for <c>$datetime</c>, <c>$timestamp</c> and the like.</summary>
 	public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
@@ -141,7 +149,7 @@ public sealed record HttpTranscript(string File, string Text, HttpFileFailure? F
 			HttpResponseText.Append(
 				text,
 				new HttpResponseSection(
-					Heading(exchange.Request),
+					Heading(exchange.Request, exchange.Case),
 					response.StatusCode,
 					response.ReasonPhrase,
 					[.. response.Headers.Concat(response.ContentHeaders).Select(h => new KeyValuePair<string, string>(h.Name, h.Value))],
@@ -170,7 +178,12 @@ public sealed record HttpTranscript(string File, string Text, HttpFileFailure? F
 	/// <exception cref="FormatException">The text is not a transcript.</exception>
 	public static Trees.SeqNode Parse(string text) => HttpResponseText.Parse(text);
 
-	internal static string Heading(HttpFileRequest request) => request.Name is { Length: > 0 } name ? $"{name}: {request.RequestLine}" : request.RequestLine;
+	/// <summary>The request as written, prefixed with its name, and followed by <c>[label]</c> for an <c>@each</c> case.</summary>
+	internal static string Heading(HttpFileRequest request, string? @case = null)
+	{
+		var heading = request.Name is { Length: > 0 } name ? $"{name}: {request.RequestLine}" : request.RequestLine;
+		return @case is null ? heading : $"{heading} [{@case}]";
+	}
 }
 
 /// <summary>
@@ -281,10 +294,11 @@ public static partial class HttpFileSnapshot
 				TimeProvider = options.TimeProvider,
 				Random = options.Random,
 				ReadOnly = options.ReadOnly,
+				Oracle = options.Oracle,
 			},
 			cancellationToken
 		).ConfigureAwait(false);
-		var failure = result.Failure is { } f ? new HttpFileFailure(f.Line, HttpTranscript.Heading(f.Request), result.Redact(f.Message)) : null;
+		var failure = result.Failure is { } f ? new HttpFileFailure(f.Line, HttpTranscript.Heading(f.Request, f.Case), result.Redact(f.Message)) : null;
 		return new HttpTranscript(full, HttpTranscript.Render(result, options.Headers, options.Transcript == TranscriptMode.Shape, options.BaseUrl), failure)
 		{
 			// The text is already the shape, so it is compared like any other.
