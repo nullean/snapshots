@@ -152,4 +152,101 @@ public class ProcessSnapshotTests
 		failed.Passed.Should().BeFalse();
 		failed.FailureMessage.Should().Contain("-one").And.Contain("+two");
 	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task TheProgramDoesNotSeeThisProcessesEnvironmentUnlessAskedTo()
+	{
+		const string name = "SNAP_PROCESS_TEST_VISIBLE";
+		Environment.SetEnvironmentVariable(name, "from-parent");
+		try
+		{
+			var script = $"echo \"[${name}] [$GREETING]\"";
+			var isolated = await ProcessSnapshot.RunAsync(Sh(script) with { Environment = new Dictionary<string, string?> { ["GREETING"] = "hi" } });
+			var inherited = await ProcessSnapshot.RunAsync(Sh(script) with { InheritEnvironment = true });
+
+			isolated.StandardOutput.Should().Be("[] [hi]\n");
+			inherited.StandardOutput.Should().Be("[from-parent] []\n");
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(name, null);
+		}
+	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task TheBaselineLetsAProgramFindItsToolsAndTempFolder()
+	{
+		var result = await ProcessSnapshot.RunAsync(Sh("command -v sh >/dev/null && echo \"path=${PATH:+set} home=${HOME:+set}\""));
+
+		result.StandardOutput.Should().Be("path=set home=set\n");
+	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task RedactsExplicitValuesAndSecretNamedVariablesEverywhere()
+	{
+		var result = await ProcessSnapshot.RunAsync(new("sh", ["-c", "echo out=$MY_TOKEN; echo err=$MY_TOKEN >&2; echo $0", "arg-hunter2-arg"])
+		{
+			Environment = new Dictionary<string, string?> { ["MY_TOKEN"] = "s3cr3t-value", ["PLAIN"] = "visible-value" },
+			Redact = ["hunter2"],
+		});
+
+		result.StandardOutput.Should().Be("out=<redacted>\narg-<redacted>-arg\n");
+		result.StandardError.Should().Be("err=<redacted>\n");
+		result.Render().Should().NotContain("s3cr3t-value").And.NotContain("hunter2");
+		result.Render().Should().Contain("arg-<redacted>-arg");
+	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task RedactsInheritedSecretNamedVariablesButNotOthers()
+	{
+		const string secret = "SNAP_PROCESS_TEST_TOKEN";
+		const string plain = "SNAP_PROCESS_TEST_PLAIN";
+		Environment.SetEnvironmentVariable(secret, "abcd-1234-secret");
+		Environment.SetEnvironmentVariable(plain, "plain-value");
+		try
+		{
+			var result = await ProcessSnapshot.RunAsync(Sh($"echo ${secret} ${plain}") with { InheritEnvironment = true });
+
+			result.StandardOutput.Should().Be("<redacted> plain-value\n");
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(secret, null);
+			Environment.SetEnvironmentVariable(plain, null);
+		}
+	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task KeepsOnlyTheFirstMaxOutputCharactersAndSaysSo()
+	{
+		var result = await ProcessSnapshot.RunAsync(Sh("head -c 500000 /dev/zero | tr '\\0' a; echo done >&2") with { MaxOutput = 1000 });
+
+		result.StandardOutput.Should().StartWith(new string('a', 1000)).And.EndWith("\n[output truncated at 1000 characters]");
+		result.StandardOutput.Length.Should().BeLessThan(1100);
+		result.StandardError.Should().Be("done\n");
+		result.ExitCode.Should().Be(0);
+	}
+
+	[Test]
+	[ExcludeOn(OS.Windows)]
+	public async Task ASecretCutInTwoByTheLimitLeavesNoPrefix()
+	{
+		// 14 characters, then a 12-character secret: the limit of 20 falls inside it.
+		var result = await ProcessSnapshot.RunAsync(Sh("printf 'aaaaaaaaaaaaaaSECRETSECRET'") with { MaxOutput = 20, Redact = ["SECRETSECRET"] });
+
+		result.StandardOutput.Should().NotContain("SECRET").And.Contain("[output truncated");
+	}
+
+	[Test]
+	public async Task AnOutputLimitMustBePositive()
+	{
+		var act = async () => await ProcessSnapshot.RunAsync(new("x", []) { MaxOutput = 0 });
+
+		await act.Should().ThrowAsync<ArgumentException>();
+	}
 }

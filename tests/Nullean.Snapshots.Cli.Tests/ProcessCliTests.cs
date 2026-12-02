@@ -103,4 +103,49 @@ public class ProcessCliTests
 		_ran.Should().BeEmpty();
 		_err.ToString().Should().Contain("name the command").And.Contain("--snapshot").And.Contain("--timeout").And.Contain("--env").And.Contain("--variant");
 	}
+
+	[Test]
+	public async Task ByDefaultTheEnvironmentIsNotInheritedAndTheOutputLimitIsTheLibrarys()
+	{
+		await Invoke(["tool"]);
+
+		_ran[0].InheritEnvironment.Should().BeFalse();
+		_ran[0].MaxOutput.Should().Be(1_000_000);
+		_ran[0].Redact.Should().BeEmpty();
+	}
+
+	[Test]
+	public async Task InheritRedactAndMaxOutputReachTheRunner()
+	{
+		var cli = new ProcessCli(
+			_fs,
+			Root,
+			_out,
+			_err,
+			(c, _) =>
+			{
+				_ran.Add(c);
+				return Task.FromResult(new ProcessResult(c, 0, "x\n", string.Empty, false));
+			},
+			k => k == "CI_TOKEN" ? "tok-1234" : null
+		);
+
+		await cli.RunAsync(["tool"], "tests/Acme.Tests/process/tls.process", 5, null, null, null, CancellationToken.None, true, ["CI_TOKEN", "UNSET_ONE"], 42);
+
+		_ran[0].InheritEnvironment.Should().BeTrue();
+		_ran[0].MaxOutput.Should().Be(42);
+		_ran[0].Redact.Should().Equal("tok-1234");
+		_err.ToString().Should().Contain("UNSET_ONE is not set").And.NotContain("tok-1234");
+	}
+
+	[Test]
+	public async Task ANonPositiveMaxOutputIsAUsageError()
+	{
+		var cli = new ProcessCli(_fs, Root, _out, _err, (c, _) => Task.FromResult(new ProcessResult(c, 0, "", "", false)), _ => null);
+
+		(await cli.RunAsync(["tool"], "tests/Acme.Tests/process/tls.process", 5, null, null, null, CancellationToken.None, maxOutput: 0)).Should().Be(
+			ExitCode.Usage
+		);
+		_err.ToString().Should().Contain("--max-output");
+	}
 }

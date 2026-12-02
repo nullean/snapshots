@@ -15,7 +15,8 @@ result.Render().Should().MatchSnapshot(ProcessSnapshot.Format);   // .verified.p
 
 The command is a file name and a list of arguments, never one shell string: no shell runs, so nothing is split, quoted,
 globbed or expanded, and an argument with spaces is one argument. `WorkingDirectory`, `Environment` (a `null` value
-removes a variable) and `Input` (written to standard input, then closed) are the other options.
+removes a variable), `Input` (written to standard input, then closed), `InheritEnvironment`, `Redact` and `MaxOutput` are
+the other options; the last three are the safety defaults below.
 
 A snapshot is the command line, the exit code and the two streams, when they are not empty:
 
@@ -33,6 +34,26 @@ Protocol  : TLSv1.2
 - A program that cannot start, such as a missing executable, is a result too (`status: could not start`), so a missing tool
   shows up as a snapshot difference.
 - stdout and stderr are decoded as UTF-8, with line endings normalised.
+
+## Keeping secrets out
+
+A snapshot is committed and a failed comparison is printed in CI logs, so what a program writes must not carry a secret.
+Three defaults keep that from depending on every caller remembering:
+
+- **The environment is not inherited.** The program starts with `PATH`, `HOME`, the temp folders and the locale (and the
+  system folders on Windows) plus what you put in `Environment`, so a `GITHUB_TOKEN` or a cloud key in the build's environment
+  is not there for `env` or a verbose tool to print. `InheritEnvironment = true` (`--inherit-env`) passes it all.
+- **Known secrets are redacted.** Every value in `Redact` (`--redact-env NAME` takes the value from this process's variable
+  `NAME`), and the value of any variable whose name looks like a secret (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AUTH`,
+  `CREDENTIAL`, `COOKIE`, `SESSION`) that you pass in `Environment`, or that is inherited, becomes `<redacted>` in the command
+  line, stdout and stderr, in the result itself and not only in the rendering. Values shorter than 4 characters found by name
+  are left alone. Redaction matches the exact value: a secret the program transforms (encoded, split over lines) is not found.
+- **Output is capped.** `MaxOutput` (`--max-output`, default 1,000,000 characters) keeps the start of each stream, drops the
+  rest and ends with `[output truncated at N characters]`. The program is still read to the end, so it does not block. A
+  secret cut in two by the limit leaves nothing of itself behind.
+
+None of this makes it safe to run a command chosen by someone you do not trust: a process can read files and reach the
+network. Run `snap process run` only from workflows and tests that your reviewers see, and give it no secrets it does not need.
 
 ## Keeping the output stable
 
@@ -54,6 +75,6 @@ pinned (a path inside a test project; its name keys the verified file) and the c
 snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -connect localhost:8443 -tls1_2
 ```
 
-`--cwd`, `--env name=value` (repeatable) and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
+`--cwd`, `--env name=value` (repeatable), `--inherit-env`, `--redact-env NAME` (repeatable), `--max-output` and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
 `snap http run` it writes a received file for `snap review`, never accepts, and never writes the run manifest. Exit codes:
 0 matches, 1 differs or is new, 2 usage. To reduce the output, run a wrapper script that prints the summary.

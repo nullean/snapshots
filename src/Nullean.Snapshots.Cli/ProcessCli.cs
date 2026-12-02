@@ -32,7 +32,10 @@ internal sealed class ProcessCli(
 		string? cwd,
 		IReadOnlyList<string>? environment,
 		string? variant,
-		CancellationToken cancellationToken
+		CancellationToken cancellationToken,
+		bool inheritEnvironment = false,
+		IReadOnlyList<string>? redactEnvironment = null,
+		int maxOutput = 1_000_000
 	)
 	{
 		if (command.Count == 0)
@@ -57,6 +60,21 @@ internal sealed class ProcessCli(
 		{
 			error.WriteLine($"Error: --timeout '{timeoutSeconds}' must be a positive number of seconds.");
 			return ExitCode.Usage;
+		}
+
+		if (maxOutput <= 0)
+		{
+			error.WriteLine($"Error: --max-output '{maxOutput}' must be a positive number of characters.");
+			return ExitCode.Usage;
+		}
+
+		var redact = new List<string>();
+		foreach (var name in redactEnvironment ?? [])
+		{
+			if (getVariable(name) is { Length: > 0 } secret)
+				redact.Add(secret);
+			else
+				error.WriteLine($"Warning: --redact-env {name} is not set, so nothing is redacted for it.");
 		}
 
 		var variables = new Dictionary<string, string?>(StringComparer.Ordinal);
@@ -91,6 +109,9 @@ internal sealed class ProcessCli(
 				Timeout = TimeSpan.FromSeconds(timeoutSeconds),
 				WorkingDirectory = cwd is null ? null : fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, cwd)),
 				Environment = variables.Count == 0 ? null : variables,
+				InheritEnvironment = inheritEnvironment,
+				Redact = redact,
+				MaxOutput = maxOutput,
 			},
 			cancellationToken
 		).ConfigureAwait(false);
@@ -139,6 +160,9 @@ internal sealed class ProcessCommands
 	/// <param name="env">An environment variable for the program as name=value (repeatable).</param>
 	/// <param name="variant">Compare with {name}.{variant}.verified.process, for output that differs per environment.</param>
 	/// <param name="root">The folder --snapshot and --cwd are relative to. Defaults to the current folder.</param>
+	/// <param name="inheritEnv">Give the program this process's whole environment. By default it gets only PATH, HOME, the temp folders and the locale, plus --env, so secrets in the environment are not visible to it.</param>
+	/// <param name="redactEnv">Replace the value of this environment variable of this process with &lt;redacted&gt; in the command line, stdout and stderr (repeatable). Values of variables named like secrets (token, secret, password, key, auth) passed with --env, or inherited with --inherit-env, are always redacted.</param>
+	/// <param name="maxOutput">The most characters kept of each of stdout and stderr. Default: 1000000.</param>
 	public static async Task<int> Run(
 		[Argument] string[] command,
 		string? snapshot = null,
@@ -146,7 +170,10 @@ internal sealed class ProcessCommands
 		string? cwd = null,
 		string[]? env = null,
 		string? variant = null,
-		string? root = null
+		string? root = null,
+		bool inheritEnv = false,
+		string[]? redactEnv = null,
+		int maxOutput = 1_000_000
 	)
 	{
 		var cli = new ProcessCli(
@@ -157,6 +184,17 @@ internal sealed class ProcessCommands
 			ProcessSnapshot.RunAsync,
 			Environment.GetEnvironmentVariable
 		);
-		return await cli.RunAsync(Trailing ?? command, snapshot, timeout, cwd, env, variant, CancellationToken.None).ConfigureAwait(false);
+		return await cli.RunAsync(
+			Trailing ?? command,
+			snapshot,
+			timeout,
+			cwd,
+			env,
+			variant,
+			CancellationToken.None,
+			inheritEnv,
+			redactEnv,
+			maxOutput
+		).ConfigureAwait(false);
 	}
 }

@@ -1068,7 +1068,6 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **Exceptions from properties are named by type only.** The message differs between operating systems (and cultures), and a snapshot that differs by OS is the problem this
   package should not add to.
 
-<<<<<<< HEAD
 ## HTTP: generated cases and an oracle (#121)
 
 - **`# @each` is a comment directive, not a `{{$each}}` template expression.** A `{{ }}` reference yields a value inside one
@@ -1145,12 +1144,7 @@ two sites. This change is the rules and what reads them; running the two sites i
   `@continue-on-failure` (#128) continues past it like any unresolved reference. The provider caches its value until it expires, so a
   failing command is run again for the next case only because a failure is not cached.
 
-## External process snapshots (#124)
-||||||| parent of 7b153a2 (Rename snap external run to snap process run)
-## External process snapshots (#124)
-=======
 ## Process snapshots (#124)
->>>>>>> 7b153a2 (Rename snap external run to snap process run)
 
 - **In the core package, not a new one.** `ProcessSnapshot`/`ProcessCommand`/`ProcessResult` are `System.Diagnostics.Process` plus text rendering: no dependency, AOT-safe, so they
   sit next to `SnapshotFormats.Text` rather than in a package that would carry one type. The `.process` format is text compared line by line; the extension keeps these
@@ -1165,3 +1159,11 @@ two sites. This change is the rules and what reads them; running the two sites i
   OS's message, which differs per platform. The default timeout is 60 seconds.
 - **`snap process run` needs `--snapshot`.** A command has no source file to key by, unlike a journey or `.http` file, so the caller names where it is pinned (a path in a test project;
   the file need not exist). It follows `snap http run`: received files for `snap review`, never accepts, no run manifest. Not done: running several commands from a file.
+- **Safe by default: no inherited environment, redaction, an output cap.** A pull request could pin `env` into a verified file, or print a secret in a failing diff in a public log, so the
+  defaults are the safe ones rather than a switch to find. The program gets `PATH`, `HOME`, the temp folders, the locale and the Windows system variables plus `Environment`;
+  `InheritEnvironment` (`--inherit-env`) opts in to the rest. Values in `Redact` (`--redact-env NAME` reads the value from this process) and the values of secret-named variables
+  (name contains TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE, CREDENTIAL, APIKEY, PRIVATE_KEY, AUTH, BEARER, COOKIE, SESSION or ends in KEY) that are explicit or inherited become `<redacted>`
+  in `ProcessResult` itself (stdout, stderr, the argument list), not only in `Render`, so a caller that reads `StandardOutput` is covered. Exact-value matching only: encoded or split secrets
+  are not found, and the docs say so. `MaxOutput` defaults to 1,000,000 characters per stream; the stream is drained, not buffered, and when it is cut the last `longest secret - 1` characters are
+  dropped before redaction so a secret straddling the limit leaves no prefix. Not done: an executable allow-list (`--allow-command`), which belongs with the `--allow` scope of #127
+  so there is one model, and bounding the failure message printed in CI.

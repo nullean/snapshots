@@ -1,13 +1,15 @@
 assembly Nullean.Snapshots
 using System: FormatException, Func<,>, Type
-using struct System: ReadOnlyMemory<>, ReadOnlySpan<>
+using struct System: ReadOnlyMemory<>, ReadOnlySpan<>, TimeSpan
 using interface System: IEquatable<>
-using System.Collections.Generic: IEnumerable<>, IReadOnlyList<>
+using System.Collections.Generic: IEnumerable<>, IReadOnlyDictionary<,>, IReadOnlyList<>
 using struct System.Collections.Generic: KeyValuePair<,>
 using System.IO.Abstractions: IFileSystem
 using System.Reflection: Assembly
 using System.Text: Encoding, StringBuilder
 using System.Text.RegularExpressions: Regex
+using struct System.Threading: CancellationToken
+using System.Threading.Tasks: Task<>
 
 namespace Nullean.Snapshots
   sealed record BinarySnapshotComparison : IEquatable<BinarySnapshotComparison>
@@ -58,7 +60,10 @@ namespace Nullean.Snapshots
     IReadOnlyList<string> Arguments { get; init; }
     IReadOnlyDictionary<string, string?>? Environment { get; init; }
     string FileName { get; init; }
+    bool InheritEnvironment { get; init; }
     string? Input { get; init; }
+    int MaxOutput { get; init; }
+    IReadOnlyList<string>? Redact { get; init; }
     TimeSpan Timeout { get; init; }
     string? WorkingDirectory { get; init; }
     ProcessCommand <Clone>$()

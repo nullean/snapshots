@@ -57,7 +57,7 @@ maybe added body $..debug                # may not match; .http targets: status,
 - A `(stale)` received file is older than the latest test run of its project: left over from an earlier run (after a mutation run and a
   revert it holds the mutated output). `accept --all` skips it; run the tests again, or `accept <key>` it, or `--include-stale`.
 - `snap` with no command is `snap review`, which waits for key presses.
-- `process run` takes the command after `--` (an argument list, no shell), pins a non-zero exit as part of the result, and exits 0 match, 1 differs, 2 usage; reduce unstable output in the command itself.
+- `process run` takes the command after `--` (an argument list, no shell), pins a non-zero exit as part of the result, and exits 0 match, 1 differs, 2 usage; reduce unstable output in the command itself. The program does not inherit the environment (`--inherit-env` opts in; `--env name=value` passes one), values of secret-named variables and of `--redact-env NAME` are replaced with `<redacted>` in the output, and `--max-output` (default 1000000 characters) caps each stream.
 - `journey run`, `http run` and `process run` write received files but never accept, even with `SNAPSHOT_ACCEPT=1`.
 - `journey run` exits 0 all match, 1 a diff, a failed step or all skipped, 2 usage, 3 no Chrome.
 - `orphans --delete` after a filtered run deletes snapshots that are still used.

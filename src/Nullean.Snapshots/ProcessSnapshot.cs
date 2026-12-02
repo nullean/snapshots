@@ -13,8 +13,33 @@ public sealed record ProcessCommand(string FileName, IReadOnlyList<string> Argum
 	/// <summary>The folder to run in; the current folder when <see langword="null"/>.</summary>
 	public string? WorkingDirectory { get; init; }
 
-	/// <summary>Variables to set (or, with a <see langword="null"/> value, remove) on top of this process's environment.</summary>
+	/// <summary>
+	/// Variables to set (or, with a <see langword="null"/> value, remove). The program starts with a small baseline
+	/// (<c>PATH</c>, <c>HOME</c>, the temp folders, the locale and, on Windows, the system folders) plus these, not with this
+	/// process's environment: see <see cref="InheritEnvironment"/>.
+	/// </summary>
 	public IReadOnlyDictionary<string, string?>? Environment { get; init; }
+
+	/// <summary>
+	/// Whether the program gets this process's whole environment. <see langword="false"/> by default, so a CI token or a cloud
+	/// key in the environment is not visible to the program, and cannot end up in a snapshot or a log, unless it is passed in
+	/// <see cref="Environment"/>.
+	/// </summary>
+	public bool InheritEnvironment { get; init; }
+
+	/// <summary>
+	/// Values to replace with <c>&lt;redacted&gt;</c> in the command line, stdout and stderr. The values of
+	/// <see cref="Environment"/> entries whose names look like secrets (token, secret, password, key, auth, credential, cookie,
+	/// session) are redacted too, as are those of the same kind of variables in this process's environment when
+	/// <see cref="InheritEnvironment"/> is set.
+	/// </summary>
+	public IReadOnlyList<string>? Redact { get; init; }
+
+	/// <summary>
+	/// The most characters kept of each of stdout and stderr; the rest is read and dropped, and the snapshot says so.
+	/// Defaults to 1,000,000.
+	/// </summary>
+	public int MaxOutput { get; init; } = 1_000_000;
 
 	/// <summary>How long the program may run before its process tree is killed. Defaults to 60 seconds.</summary>
 	public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(60);
@@ -76,6 +101,8 @@ public static class ProcessSnapshot
 		ArgumentException.ThrowIfNullOrWhiteSpace(command.FileName);
 		if (command.Timeout <= TimeSpan.Zero)
 			throw new ArgumentException("The timeout must be positive.", nameof(command));
+		if (command.MaxOutput <= 0)
+			throw new ArgumentException("MaxOutput must be positive.", nameof(command));
 
 		var start = new ProcessStartInfo(command.FileName)
 		{
@@ -91,6 +118,14 @@ public static class ProcessSnapshot
 			start.ArgumentList.Add(argument);
 		if (command.WorkingDirectory is { Length: > 0 } directory)
 			start.WorkingDirectory = directory;
+		if (!command.InheritEnvironment)
+		{
+			start.Environment.Clear();
+			foreach (var name in BaselineVariables)
+				if (System.Environment.GetEnvironmentVariable(name) is { } inherited)
+					start.Environment[name] = inherited;
+		}
+
 		foreach (var (name, value) in command.Environment ?? new Dictionary<string, string?>())
 		{
 			if (value is null)
@@ -99,6 +134,8 @@ public static class ProcessSnapshot
 				start.Environment[name] = value;
 		}
 
+		var secrets = SecretValues(command);
+		var shown = command with { Arguments = [.. command.Arguments.Select(a => RedactText(a, secrets))] };
 		using var process = new Process { StartInfo = start };
 		try
 		{
@@ -106,11 +143,11 @@ public static class ProcessSnapshot
 		}
 		catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
 		{
-			return new ProcessResult(command, null, string.Empty, string.Empty, false, e.Message);
+			return new ProcessResult(shown, null, string.Empty, string.Empty, false, RedactText(e.Message, secrets));
 		}
 
-		var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-		var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+		var output = ReadCappedAsync(process.StandardOutput, command.MaxOutput);
+		var error = ReadCappedAsync(process.StandardError, command.MaxOutput);
 		try
 		{
 			// A program that does not read its input may exit before this finishes writing: not a failure.
@@ -137,9 +174,103 @@ public static class ProcessSnapshot
 
 		// Descendants that outlive the program can hold the pipes open: wait for them, but not forever.
 		await Task.WhenAny(Task.WhenAll(output, error), Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
-		var stdout = output.IsCompletedSuccessfully ? output.Result : string.Empty;
-		var stderr = error.IsCompletedSuccessfully ? error.Result : string.Empty;
-		return new ProcessResult(command, timedOut ? null : process.ExitCode, stdout, stderr, timedOut);
+		var stdout = output.IsCompletedSuccessfully ? Finish(output.Result, command.MaxOutput, secrets) : string.Empty;
+		var stderr = error.IsCompletedSuccessfully ? Finish(error.Result, command.MaxOutput, secrets) : string.Empty;
+		return new ProcessResult(shown, timedOut ? null : process.ExitCode, stdout, stderr, timedOut);
+	}
+
+	private const string Redacted = "<redacted>";
+
+	// What a program needs to find its tools and temp files, none of it a secret.
+	private static readonly string[] BaselineVariables =
+	[
+		"PATH",
+		"HOME",
+		"USERPROFILE",
+		"TMPDIR",
+		"TMP",
+		"TEMP",
+		"LANG",
+		"LC_ALL",
+		"LC_CTYPE",
+		"TZ",
+		"SystemRoot",
+		"SystemDrive",
+		"ComSpec",
+		"PATHEXT",
+		"windir",
+	];
+
+	private static readonly string[] SecretNameParts =
+	[
+		"TOKEN",
+		"SECRET",
+		"PASSWORD",
+		"PASSWD",
+		"PASSPHRASE",
+		"CREDENTIAL",
+		"APIKEY",
+		"API_KEY",
+		"PRIVATE_KEY",
+		"AUTH",
+		"BEARER",
+		"COOKIE",
+		"SESSION"
+	];
+
+	private static bool LooksSecret(string name) =>
+		name.EndsWith("KEY", StringComparison.OrdinalIgnoreCase) || SecretNameParts.Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase));
+
+	// Longest first, so a secret that contains another is replaced whole. Values shorter than 4 characters found by name are
+	// skipped: replacing "1" would wreck the output and hide nothing.
+	private static List<string> SecretValues(ProcessCommand command)
+	{
+		var values = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var value in command.Redact ?? [])
+			if (!string.IsNullOrEmpty(value))
+				values.Add(value);
+		foreach (var (name, value) in command.Environment ?? new Dictionary<string, string?>())
+			if (value is { Length: >= 4 } && LooksSecret(name))
+				values.Add(value);
+		if (command.InheritEnvironment)
+			foreach (System.Collections.DictionaryEntry entry in System.Environment.GetEnvironmentVariables())
+				if (entry.Key is string name && entry.Value is string { Length: >= 4 } value && LooksSecret(name))
+					values.Add(value);
+		return [.. values.OrderByDescending(v => v.Length)];
+	}
+
+	private static string RedactText(string text, List<string> secrets)
+	{
+		foreach (var secret in secrets)
+			text = text.Replace(secret, Redacted, StringComparison.Ordinal);
+		return text;
+	}
+
+	// Reads the whole stream so the program never blocks on a full pipe, but keeps only the first max characters.
+	private static async Task<(string Text, bool Truncated)> ReadCappedAsync(TextReader reader, int max)
+	{
+		var kept = new StringBuilder();
+		var truncated = false;
+		var buffer = new char[8192];
+		int read;
+		while ((read = await reader.ReadAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false)) > 0)
+		{
+			var take = Math.Min(read, max - kept.Length);
+			kept.Append(buffer, 0, take);
+			truncated |= take < read;
+		}
+
+		return (kept.ToString(), truncated);
+	}
+
+	// A secret cut in two by the limit would leave its first half: drop as many characters as the longest secret has, then redact.
+	private static string Finish((string Text, bool Truncated) read, int max, List<string> secrets)
+	{
+		var text = read.Text;
+		if (read.Truncated && secrets.Count > 0)
+			text = text[..Math.Max(0, text.Length - (secrets[0].Length - 1))];
+		text = RedactText(text, secrets);
+		return read.Truncated ? text + "\n[output truncated at " + max.ToString(CultureInfo.InvariantCulture) + " characters]" : text;
 	}
 
 	private static void Kill(Process process)
