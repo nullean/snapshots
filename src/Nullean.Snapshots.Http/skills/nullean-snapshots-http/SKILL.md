@@ -49,6 +49,16 @@ var fuzz = new HttpFileSnapshotOptions
 var transcript = await HttpFileSnapshot.RunAsync("http/fuzz.http", fuzz);
 ```
 
+Keep a write run inside one target: a request outside the scope is not sent and fails the run (`--allow`,
+`--write-path` and `--write-field` on `snap http run`/`compare`):
+
+```csharp
+var sandbox = new HttpFileSnapshotOptions
+{
+	Scope = new HttpRunScope { Hosts = ["staging.shop.test"], WritePaths = ["/run1-*/**"] },
+};
+```
+
 ## Gotchas
 
 - A relative `.http` path is relative to the test project, not the working folder.

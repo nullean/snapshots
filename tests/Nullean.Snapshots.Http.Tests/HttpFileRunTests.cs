@@ -295,6 +295,22 @@ public class HttpFileRunTests
 	}
 
 	[Test]
+	public async Task ARunScopeRefusesARequestOutsideItBeforeItIsSent()
+	{
+		var file = Files(("scoped.http", "GET {{host}}/api/plain\n\n###\nGET http://example.invalid/never\n\n###\nGET {{host}}/api/plain\n"));
+
+		var transcript = await HttpFileSnapshot.RunAsync(
+			file,
+			new HttpFileSnapshotOptions { Variables = Host(), Scope = new HttpRunScope { Hosts = ["localhost", "127.0.0.1"] } }
+		);
+
+		transcript.Failure.Should().NotBeNull();
+		transcript.Failure!.Line.Should().Be(4);
+		transcript.Failure.Message.Should().Be("not sent: host 'example.invalid' is not allowed (allowed: localhost, 127.0.0.1)");
+		HttpTranscript.Parse(transcript.Text).Items.Should().HaveCount(1, "the run stopped at the refused request");
+	}
+
+	[Test]
 	public async Task AHostVariableAndARelativeUrlWithABaseAddressGiveTheSameTranscript()
 	{
 		var file = Files(("plain.http", "GET {{host}}/api/plain\n\n###\nGET {{host}}/api/missing\n"));

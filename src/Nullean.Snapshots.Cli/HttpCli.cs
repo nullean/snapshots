@@ -37,7 +37,10 @@ internal sealed class HttpCli(
 		IReadOnlyList<string>? headers = null,
 		string? variant = null,
 		string? transcript = null,
-		bool readOnly = false
+		bool readOnly = false,
+		IReadOnlyList<string>? allow = null,
+		IReadOnlyList<string>? writePath = null,
+		IReadOnlyList<string>? writeField = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -63,6 +66,12 @@ internal sealed class HttpCli(
 			}
 
 			values[variable[..equals].Trim()] = variable[(equals + 1)..];
+		}
+
+		if (!TryBuildScope(allow, writePath, writeField, [], out var scope, out problem))
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
 		}
 
 		var (files, missing) = Expand(patterns);
@@ -92,7 +101,8 @@ internal sealed class HttpCli(
 			Headers = headers ?? [],
 			Transcript = mode,
 			Variant = variant,
-			ReadOnly = readOnly
+			ReadOnly = readOnly,
+			Scope = scope
 		};
 		var exit = ExitCode.Ok;
 		foreach (var file in files)
@@ -158,7 +168,10 @@ internal sealed class HttpCli(
 		bool reuseBaseline = false,
 		string? record = null,
 		string? prune = null,
-		bool readOnly = false
+		bool readOnly = false,
+		IReadOnlyList<string>? allow = null,
+		IReadOnlyList<string>? writePath = null,
+		IReadOnlyList<string>? writeField = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -171,6 +184,13 @@ internal sealed class HttpCli(
 			!JourneyCli.TryParseSite("--baseline", baseline, out var baselineUri, out var problem) ||
 			!JourneyCli.TryParseSite("--target", target, out var targetUri, out problem)
 		)
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
+		}
+
+		// With a host allow-list, the two sites being compared are always allowed on top of it.
+		if (!TryBuildScope(allow, writePath, writeField, [baselineUri!.Host, targetUri!.Host], out var scope, out problem))
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
@@ -230,7 +250,7 @@ internal sealed class HttpCli(
 				ReuseBaseline = reuseBaseline,
 				Record = RulesFile(record, file),
 				Prune = RulesFile(prune, file),
-				Run = new HttpFileSnapshotOptions { Variables = shared, Headers = headers ?? [], ReadOnly = readOnly },
+				Run = new HttpFileSnapshotOptions { Variables = shared, Headers = headers ?? [], ReadOnly = readOnly, Scope = scope },
 			};
 			SiteComparisonResult result;
 			try
@@ -268,6 +288,38 @@ internal sealed class HttpCli(
 	}
 
 	/// <summary>Files as given, or every <c>*.http</c> below the root a glob matches, sorted.</summary>
+	/// <summary>
+	/// The scope of <c>--allow</c>, <c>--write-path</c> and <c>--write-field</c>; <see langword="null"/> when none is given.
+	/// <paramref name="siteHosts"/> are allowed on top of <paramref name="allow"/>, but only when it is given.
+	/// </summary>
+	private static bool TryBuildScope(
+		IReadOnlyList<string>? allow,
+		IReadOnlyList<string>? writePath,
+		IReadOnlyList<string>? writeField,
+		IReadOnlyList<string> siteHosts,
+		out HttpRunScope? scope,
+		out string? problem
+	)
+	{
+		scope = null;
+		problem = null;
+		var fields = new List<HttpFieldScope>();
+		foreach (var text in writeField ?? [])
+		{
+			if (!HttpFieldScope.TryParse(text, out var field, out var why))
+			{
+				problem = $"Error: --write-field {why}";
+				return false;
+			}
+			fields.Add(field!);
+		}
+
+		if ((allow?.Count ?? 0) == 0 && (writePath?.Count ?? 0) == 0 && fields.Count == 0)
+			return true;
+		scope = new HttpRunScope { Hosts = (allow?.Count ?? 0) == 0 ? [] : [.. allow!, .. siteHosts], WritePaths = writePath ?? [], WriteFields = fields, };
+		return true;
+	}
+
 	private (List<string> Files, List<string> Missing) Expand(IReadOnlyList<string> patterns)
 	{
 		var files = new List<string>();
@@ -326,6 +378,9 @@ internal sealed class HttpCommands
 	/// <param name="variant">Compare with {file}.{variant}.verified.responses, for output that differs per environment or flag set.</param>
 	/// <param name="transcript">compare (the default); off to send the requests without comparing the transcript; or shape to compare only the properties of JSON bodies, not their values.</param>
 	/// <param name="readOnly">Refuse any request that is not GET, HEAD or OPTIONS unless it carries '# @readonly', for a live service.</param>
+	/// <param name="allow">Host the requests may reach (repeatable): shop.test, *.shop.test or *. Any other host is refused before the request is sent. Without it every host is allowed.</param>
+	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
+	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
 	public static async Task<int> Run(
 		[Argument] string[] files,
 		string? env = null,
@@ -334,7 +389,10 @@ internal sealed class HttpCommands
 		string? root = null,
 		string? variant = null,
 		string? transcript = null,
-		bool readOnly = false
+		bool readOnly = false,
+		string[]? allow = null,
+		string[]? writePath = null,
+		string[]? writeField = null
 	)
 	{
 		var cli = new HttpCli(
@@ -345,7 +403,9 @@ internal sealed class HttpCommands
 			HttpFileSnapshot.RunFileAsync,
 			Environment.GetEnvironmentVariable
 		);
-		return await cli.RunAsync(files, env, var, CancellationToken.None, header, variant, transcript, readOnly).ConfigureAwait(false);
+		return await cli.RunAsync(files, env, var, CancellationToken.None, header, variant, transcript, readOnly, allow, writePath, writeField).ConfigureAwait(
+			false
+		);
 	}
 	/// <summary>
 	/// Run .http files against a baseline site and a target site and compare the two, so only differences nobody expected
@@ -367,6 +427,9 @@ internal sealed class HttpCommands
 	/// <param name="prune">Remove the stale rules of this file (a rules file that is an include?), instead of failing for them.</param>
 	/// <param name="root">The folder files and globs are relative to. Defaults to the current folder.</param>
 	/// <param name="readOnly">Refuse any request that is not GET, HEAD or OPTIONS unless it carries '# @readonly'. Use it against a live site.</param>
+	/// <param name="allow">Host the requests may reach (repeatable): shop.test, *.shop.test or *. Any other host is refused before the request is sent. The baseline and target sites are always allowed with it. Without it every host is allowed.</param>
+	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
+	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
 		string? baseline = null,
@@ -381,7 +444,10 @@ internal sealed class HttpCommands
 		string? record = null,
 		string? prune = null,
 		string? root = null,
-		bool readOnly = false
+		bool readOnly = false,
+		string[]? allow = null,
+		string[]? writePath = null,
+		string[]? writeField = null
 	)
 	{
 		var cli = new HttpCli(
@@ -406,7 +472,10 @@ internal sealed class HttpCommands
 			reuseBaseline,
 			record,
 			prune,
-			readOnly
+			readOnly,
+			allow,
+			writePath,
+			writeField
 		).ConfigureAwait(false);
 	}
 }

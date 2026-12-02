@@ -48,6 +48,12 @@ public sealed class HttpFileRunOptions
 	/// </summary>
 	public Func<HttpFileExchange, string?>? Oracle { get; init; }
 
+	/// <summary>
+	/// Limits the targets of the run: a request outside the scope is not sent and fails the run; see <see cref="HttpRunScope"/>.
+	/// Redirects are checked too. <see langword="null"/> restricts nothing.
+	/// </summary>
+	public HttpRunScope? Scope { get; init; }
+
 	/// <summary>How many redirects a request may follow before the run fails. Defaults to 10.</summary>
 	public int MaxRedirects { get; init; } = 10;
 }

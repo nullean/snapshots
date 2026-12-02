@@ -47,6 +47,12 @@ var options = new HttpFileRunOptions
 	Random = new Random(42),
 	Secrets = name => configuration[name],
 	ReadOnly = true,
+	Scope = new HttpRunScope
+	{
+		Hosts = ["staging.shop.test"],
+		WritePaths = ["/run1-*/**"],
+		WriteFields = [new HttpFieldScope("$.index", "run1-*")],
+	},
 };
 ```
 
@@ -67,6 +73,9 @@ var options = new HttpFileRunOptions
 - A secret or env value shorter than 4 characters fails the run: too short to redact safely.
 - `Validate` cannot check `$processEnv`, `$dotenv` or secrets. A timeout is a `Failure`; cancellation throws.
 - `ReadOnly` refuses any request that is not GET, HEAD or OPTIONS unless it has `# @readonly`.
+- `Scope` (an `HttpRunScope`: `Hosts`, `WritePaths`, `WriteFields`) refuses a request outside it before it is sent, redirects included.
+  `scope.Check(method, uri, bodyBytes)` returns the refusal or `null`, for requests you build yourself. A write whose
+  body has no JSON or no listed field is refused.
 - JetBrains scripts, `>> file`, `@prompt` and GraphQL are parse errors, not ignored.
 
 Docs: https://snapshots.nullean.net/formats/http

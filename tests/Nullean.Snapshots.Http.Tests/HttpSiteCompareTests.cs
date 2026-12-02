@@ -1,5 +1,6 @@
 using System.IO.Abstractions.TestingHelpers;
 using AwesomeAssertions;
+using Nullean.HttpFileParser;
 using Nullean.Snapshots.Cli;
 using Nullean.Snapshots.Differences;
 using Nullean.Snapshots.Tests;
@@ -219,6 +220,7 @@ public class HttpSiteCompareTests
 		public StringWriter Out { get; } = new();
 		public StringWriter Err { get; } = new();
 		public List<(string Host, TranscriptMode Mode, string? Environment)> Ran { get; } = [];
+		public List<HttpRunScope?> Scopes { get; } = [];
 		public Func<string, string> Text { get; set; } = host => Catalog(host.Contains("preview", StringComparison.Ordinal));
 
 		public Task<int> Invoke(
@@ -230,7 +232,9 @@ public class HttpSiteCompareTests
 			string? prune = null,
 			string[]? files = null,
 			string? baselineEnv = null,
-			string? targetEnv = null
+			string? targetEnv = null,
+			string[]? allow = null,
+			string[]? writePath = null
 		) =>
 			new HttpCli(
 				P.Fs,
@@ -241,6 +245,7 @@ public class HttpSiteCompareTests
 				{
 					var host = options.Variables["host"];
 					Ran.Add((host, options.Transcript, options.Environment));
+					Scopes.Add(options.Scope);
 					return Task.FromResult(new HttpTranscript(file, Text(host), null));
 				},
 				_ => null
@@ -257,12 +262,40 @@ public class HttpSiteCompareTests
 				values,
 				reuse,
 				record,
-				prune
+				prune,
+				false,
+				allow,
+				writePath
 			);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
 
 		public string Error => Err.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+	}
+
+	[Test]
+	public async Task AHostAllowListAlsoAllowsTheTwoSitesAndNoScopeIsSetWithoutFlags()
+	{
+		var run = new CompareRun();
+
+		await run.Invoke(allow: ["cdn.test"], writePath: ["/run1-*/**"]);
+		var plain = new CompareRun();
+		await plain.Invoke();
+
+		run.Scopes.Should().OnlyContain(s => s != null);
+		run.Scopes[0]!.Hosts.Should().Equal("cdn.test", "prod.test", "preview.test");
+		run.Scopes[0]!.WritePaths.Should().Equal("/run1-*/**");
+		plain.Scopes.Should().OnlyContain(s => s == null);
+	}
+
+	[Test]
+	public async Task OnlyAWritePathLeavesTheHostsOpen()
+	{
+		var run = new CompareRun();
+
+		await run.Invoke(writePath: ["/run1-*/**"]);
+
+		run.Scopes[0]!.Hosts.Should().BeEmpty();
 	}
 
 	[Test]

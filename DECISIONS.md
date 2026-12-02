@@ -1081,3 +1081,26 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **`@continue-on-failure` covers `@each` cases and the oracle.** The directive is on the request, so it applies to every case: each
   failed case (an unmet `@expect` or an oracle reason) is its own entry in `Failures`, labelled with its case, and the next case
   runs. Without the directive the first failed case stops the run, as before. A refused write in a read-only run still stops.
+
+## Run scope for .http runs (#127)
+
+- **One reusable component, `HttpRunScope`, in Nullean.HttpFileParser.** `Check(method, uri, body, declaredRead)` takes plain values and returns a
+  refusal or `null`, so the runner uses it and so can anything that builds requests itself (a generated or fuzzed case from #121 is not implemented here;
+  it can call `Check` before sending, or hand the same scope to the runner). The runner calls it on the resolved request, after variables and the
+  body are rendered and before anything is sent, and again on every redirect hop (a redirect is a new request to a target nobody wrote in the file).
+- **Empty means unrestricted.** No `--allow`, `--write-path` or `--write-field` gives no scope, so existing runs are identical. A scope's parts are
+  independent: a write path alone leaves hosts open. The hosts are an allow-list, not "the base URL's host plus": `snap http run` has no base URL, and
+  a file's `{{host}}` comes from an environment, so the list is exactly what was given. `snap http compare` adds the baseline and target hosts, but only
+  when `--allow` is given, as `journey run` allows the base URL's host on top of `--allow`.
+- **The resource scope applies to writes only** (not GET, HEAD, OPTIONS) and not to `# @readonly` requests, which have declared they read; the host
+  list applies to everything. This follows what `--read-only` already means by a write.
+- **Fail closed.** With a field rule, a body that is not exactly one JSON document (empty, NDJSON such as `_bulk`, invalid UTF-8), or a missing or
+  non-matching field, refuses the request; absence is never a pass. Every field rule must match.
+- **Patterns are globs, not regular expressions:** `*` is any characters except `/` (any characters in a field value) and `**` any characters;
+  paths are matched unescaped after `Uri` has collapsed dot segments, so `/run1-a/../other` cannot satisfy `/run1-*/**`. Hosts are `host`, `*.host`
+  (subdomains only) or `*`. Not done: matching query-string parameters, selecting several values with a wildcard JSONPath, and scoping journeys' resource
+  (journeys keep their host list).
+- **A scope refusal is checked per `@each` case and is never continued past.** Every generated case goes through the same check, so a case
+  whose value points at another host is refused with its label in the message. `@continue-on-failure` (#128) does not apply: a request
+  outside the scope usually means a wrong target, and a scoped run is a safety limit, like the read-only refusal, so the run stops at the
+  first refusal, whatever the request says. The requests refused are never sent in either case.

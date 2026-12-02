@@ -141,7 +141,8 @@ the environment, and `--header` (repeatable) writes another response header, as 
 `--variant <name>` compares with `{file}.{variant}.verified.responses`, `--transcript off` sends the requests
 without comparing the transcript, `--transcript shape` compares only the properties of JSON bodies
 ([shapes](../formats/http.md#shapes-properties-without-values)), and `--read-only` refuses any request that is not GET, HEAD or OPTIONS unless it carries
-`# @readonly`. It
+`# @readonly`. `--allow <host>`, `--write-path <pattern>` and `--write-field <path=pattern>` (repeatable) scope the run to
+one target and refuse anything outside it before it is sent ([scoping a run](../formats/http.md#scoping-a-run-to-one-target)); `snap http compare` takes them too. It
 sends with the runner's own client, which follows redirects itself and decompresses bodies; secrets come from the
 environment files, `.env` files, the process environment and user secrets, and are redacted as in a test.
 
