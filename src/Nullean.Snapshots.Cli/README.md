@@ -33,6 +33,7 @@ snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://loca
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
 snap http load 'http/browse.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000
+snap external run --snapshot tests/Shop.Tests/external/tls12.external -- openssl s_client -tls1_2
 ```
 
 `compare` fails only on differences no rule in the checked-in `{file}.differences` expects; `--record` appends the

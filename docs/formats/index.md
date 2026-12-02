@@ -13,6 +13,7 @@ images are stored exactly as given. Each compares in its own way:
 | [Images](images.md) | the PNG as given | by pixels, perceptually, with anti-aliasing left out |
 | [Browser journeys](browser.md) | a transcript of a journey's reads | section by section, accessibility trees as trees |
 | [HTTP](http.md) | a transcript of each response: status, chosen headers, body | section by section, JSON bodies as trees |
+| [External processes](external.md) | what a program did: command line, exit code, stdout, stderr | line by line |
 
 Any of the text formats can also live in the test itself, as an [inline snapshot](inline.md).
 

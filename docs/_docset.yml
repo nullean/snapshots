@@ -26,6 +26,7 @@ toc:
       - file: images.md
       - file: browser.md
       - file: http.md
+      - file: external.md
   - folder: workflow
     children:
       - file: index.md

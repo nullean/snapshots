@@ -6,6 +6,14 @@ app.MapRoot(RootCommand.Review);
 app.Map<SnapCommands>();
 app.MapNamespace<JourneyCommands>("journey");
 app.MapNamespace<HttpCommands>("http");
+app.MapNamespace<ExternalCommands>("external");
+
+// The parser has no '--': what follows one in 'snap external run' is the program and its arguments, dashes and all.
+if (args is ["external", "run", ..] && Array.IndexOf(args, "--") is var split and > 1)
+{
+	ExternalCommands.Trailing = args[(split + 1)..];
+	args = args[..split];
+}
 
 return await app.RunAsync(args);
 

@@ -48,6 +48,13 @@ var result = Snapshot.Match(actual, SnapshotFormats.Text, new SnapshotCallSite(f
 if (!result.Passed) throw new Exception(result.FailureMessage);
 ```
 
+Pin what an external program did (exit code, stdout, stderr; argument list, timeout kills the process tree). You reduce unstable output:
+
+```csharp
+var result = await ExternalSnapshot.RunAsync(new ExternalCommand("openssl", ["s_client", "-tls1_2"]) { Timeout = TimeSpan.FromSeconds(30) });
+result.Render().Should().MatchSnapshot(ExternalSnapshot.Format);   // .verified.external; or `snap external run`
+```
+
 Accept, after reading the received file:
 
 ```sh

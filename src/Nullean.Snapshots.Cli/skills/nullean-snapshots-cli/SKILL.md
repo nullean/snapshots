@@ -20,6 +20,7 @@ snap reject --all                  # delete received files, keep verified
 snap orphans                       # after a full test run
 snap journey run 'tests/Shop.Tests/journeys/**/*.journey' --base-url http://localhost:5000/
 snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://localhost:5000
+snap external run --snapshot tests/Shop.Tests/external/tls12.external --timeout 30 -- openssl s_client -tls1_2   # run a program, pin exit code + stdout + stderr
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
 snap journey compare ... --reuse-baseline --record 'journeys/known/{name}.differences'
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
@@ -56,7 +57,8 @@ maybe added body $..debug                # may not match; .http targets: status,
 - A `(stale)` received file is older than the latest test run of its project: left over from an earlier run (after a mutation run and a
   revert it holds the mutated output). `accept --all` skips it; run the tests again, or `accept <key>` it, or `--include-stale`.
 - `snap` with no command is `snap review`, which waits for key presses.
-- `journey run` and `http run` write received files but never accept, even with `SNAPSHOT_ACCEPT=1`.
+- `external run` takes the command after `--` (an argument list, no shell), pins a non-zero exit as part of the result, and exits 0 match, 1 differs, 2 usage; reduce unstable output in the command itself.
+- `journey run`, `http run` and `external run` write received files but never accept, even with `SNAPSHOT_ACCEPT=1`.
 - `journey run` exits 0 all match, 1 a diff, a failed step or all skipped, 2 usage, 3 no Chrome.
 - `orphans --delete` after a filtered run deletes snapshots that are still used.
 - `--root` sets the search folder; the current folder by default.

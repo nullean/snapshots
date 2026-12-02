@@ -1,0 +1,8 @@
+## sh -c "echo hello; echo careful >&2; exit 2"
+exit: 2
+
+--- stdout
+hello
+
+--- stderr
+careful
