@@ -653,6 +653,34 @@ image or a transcript is not something to read in a source file.
   from the issue, a redirect to a matching target, is not built: it is `@no-redirect` with `@expect status 3xx` and a
   `header location ~`.
 
+## HTTP load
+
+- **Open loop, shed not queue.** Arrivals come every `1 / rps` on the injected clock, whatever the server does. One that
+  finds `concurrency` runs in flight is recorded as shed and dropped. A queue (or a bounded worker pool, which is one)
+  would hide an overloaded server by lowering the offered rate; shedding keeps the rate honest and makes overload a
+  number. Arrivals behind schedule fire at once and are never skipped to catch up.
+- **An arrival is one whole file.** A file's requests chain (a login feeds the next request), so the unit of load is the
+  file, and `--rps` counts file runs. Requests are the unit of results and percentiles. Several files are round-robin
+  by arrival; weighted mixes are not done (list a file twice for a 2:1 mix).
+- **One shared client, no cookies.** The runner creates (and disposes) a client per run when given none, which for load
+  would open new connections every arrival. All arrivals share one, so connections are reused; a shared cookie jar would
+  make them one user, so none is kept. A flow that needs `Set-Cookie` between requests is not supported under load.
+- **Per-request time lives on `HttpFileExchange.Elapsed`** (wall clock, set by the runner, outside every snapshot), so
+  load reuses the runner and snapshots are untouched. A request that failed with no response has no exchange; its time is
+  the run's time beyond the completed requests.
+- **Not a snapshot.** Timings are unstable, so nothing is compared or written under `.snapshots`. The result is for
+  thresholds in a test or a report; `--results` writes JSON lines for other tools.
+- **Exit code 1 only for failed requests.** Error statuses and shed arrivals are what a load run measures; a threshold
+  on them belongs to the caller (the library result, or reading `--results`). Not done: `--fail-on-shed`, ramping rates,
+  think time, warm-up exclusion.
+- **Generated cases and continued failures are requests of their own.** An `@each` case (#133) is one request row headed with its
+  label, and a run with several failures (`@continue-on-failure`, #128) gets a failed row per failure: the row of the exchange when
+  there was one (an unmet `@expect` or an oracle reason), else a row with no status. Time beyond the completed requests is charged
+  to the first failure without an exchange, the others count zero. The run's `Oracle` and `Scope` (#127) apply to every arrival,
+  because the load run is built from the same `HttpFileSnapshotOptions`.
+- **Tests inject the clock.** The scheduler takes a `TimeProvider` and an executor, so shedding, pacing and rotation are
+  tested exactly with a clock the test advances; real runs against the test server assert counts and statuses only.
+
 ## Journeys that apply to some sites
 
 - **The library reports, the test skips.** `JourneyTest.Unmet` and `SkipReason` return a reason; the core package has no

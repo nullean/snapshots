@@ -149,6 +149,12 @@ public sealed class HttpFileExchange
 	/// <summary>The redirects followed to reach <see cref="Response"/>, in order.</summary>
 	public IReadOnlyList<HttpRedirect> Redirects { get; }
 
+	/// <summary>
+	/// How long the exchange took on the wall clock: resolving, sending (every hop of a redirect chain) and reading the
+	/// body. It is not part of any snapshot.
+	/// </summary>
+	public TimeSpan Elapsed { get; internal set; }
+
 	/// <inheritdoc />
 	public override string ToString() => $"{Request.RequestLine}{(Case is null ? "" : $" [{Case}]")} -> {Response}";
 }

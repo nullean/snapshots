@@ -6,6 +6,7 @@ using Nullean.Snapshots.Differences: DifferenceFacts, IRuleTarget, RuleTargets, 
 using struct Nullean.Snapshots.Differences: RuleVerb
 using Nullean.Snapshots.Trees: Node, SeqNode, TreeDiffOptions, TreeSnapshotFormat
 using System: Func<,>, Random, TimeProvider, Uri
+using struct System: TimeSpan
 using interface System: IEquatable<>
 using System.Collections.Generic: IEnumerable<>, IReadOnlyCollection<>, IReadOnlyDictionary<,>, IReadOnlyList<>, IReadOnlySet<>
 using System.Net.Http: HttpClient, HttpResponseMessage
@@ -75,6 +76,80 @@ namespace Nullean.Snapshots.Http
     string? UserSecretsRoot { get; init; }
     IReadOnlyDictionary<string, string> Variables { get; init; }
     string? Variant { get; init; }
+
+  static class HttpLoad
+    static Task<HttpLoadResult> RunAsync(IReadOnlyList<string> files, HttpLoadOptions options, CancellationToken cancellationToken = default)
+
+  sealed record HttpLoadLatency : IEquatable<HttpLoadLatency>
+    HttpLoadLatency(int Count, TimeSpan P50, TimeSpan P90, TimeSpan P99, TimeSpan Max)
+    int Count { get; init; }
+    TimeSpan Max { get; init; }
+    TimeSpan P50 { get; init; }
+    TimeSpan P90 { get; init; }
+    TimeSpan P99 { get; init; }
+    HttpLoadLatency <Clone>$()
+    void Deconstruct(out int Count, out TimeSpan P50, out TimeSpan P90, out TimeSpan P99, out TimeSpan Max)
+    bool Equals(HttpLoadLatency? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    static HttpLoadLatency Of(IEnumerable<TimeSpan> elapsed)
+    override string ToString()
+    static bool operator ==(HttpLoadLatency? left, HttpLoadLatency? right)
+    static bool operator !=(HttpLoadLatency? left, HttpLoadLatency? right)
+
+  sealed class HttpLoadOptions
+    HttpLoadOptions()
+    int Concurrency { get; init; }
+    TimeSpan Duration { get; init; }
+    double Rps { get; init; }
+    HttpFileSnapshotOptions Run { get; init; }
+    TimeProvider TimeProvider { get; init; }
+
+  sealed record HttpLoadRequest : IEquatable<HttpLoadRequest>
+    HttpLoadRequest(int Arrival, string File, string Request, int? Status, TimeSpan Elapsed, string? Error)
+    int Arrival { get; init; }
+    TimeSpan Elapsed { get; init; }
+    string? Error { get; init; }
+    bool Failed { get; }
+    string File { get; init; }
+    string Request { get; init; }
+    int? Status { get; init; }
+    HttpLoadRequest <Clone>$()
+    void Deconstruct(out int Arrival, out string File, out string Request, out int? Status, out TimeSpan Elapsed, out string? Error)
+    bool Equals(HttpLoadRequest? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    override string ToString()
+    static bool operator ==(HttpLoadRequest? left, HttpLoadRequest? right)
+    static bool operator !=(HttpLoadRequest? left, HttpLoadRequest? right)
+
+  sealed class HttpLoadResult
+    int Concurrency { get; }
+    TimeSpan Duration { get; }
+    TimeSpan Elapsed { get; }
+    IEnumerable<HttpLoadRequest> Failures { get; }
+    HttpLoadLatency Latency { get; }
+    int Offered { get; }
+    IReadOnlyList<HttpLoadRequest> Requests { get; }
+    double Rps { get; }
+    IReadOnlyList<HttpLoadShed> Shed { get; }
+    int Started { get; }
+    IReadOnlyDictionary<int, int> StatusCounts { get; }
+    string Render(Func<string, string>? displayName = null)
+
+  sealed record HttpLoadShed : IEquatable<HttpLoadShed>
+    HttpLoadShed(int Arrival, string File, TimeSpan At)
+    int Arrival { get; init; }
+    TimeSpan At { get; init; }
+    string File { get; init; }
+    HttpLoadShed <Clone>$()
+    void Deconstruct(out int Arrival, out string File, out TimeSpan At)
+    bool Equals(HttpLoadShed? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    override string ToString()
+    static bool operator ==(HttpLoadShed? left, HttpLoadShed? right)
+    static bool operator !=(HttpLoadShed? left, HttpLoadShed? right)
 
   sealed class HttpRuleTargets : RuleTargets
     HttpRuleTargets()

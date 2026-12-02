@@ -114,6 +114,7 @@ namespace Nullean.HttpFileParser
 
   sealed class HttpFileExchange
     string? Case { get; }
+    TimeSpan Elapsed { get; }
     IReadOnlyList<HttpRedirect> Redirects { get; }
     HttpFileRequest Request { get; }
     HttpFileResponse Response { get; }

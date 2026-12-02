@@ -298,25 +298,7 @@ public static partial class HttpFileSnapshot
 		options ??= new HttpFileSnapshotOptions();
 		var full = Path.GetFullPath(httpFile);
 		var file = HttpFile.Load(full);
-		var result = await HttpFileRunner.RunAsync(
-			file,
-			options.Client,
-			new HttpFileRunOptions
-			{
-				Environment = options.Environment,
-				Variables = options.Variables,
-				Secrets = options.Secrets,
-				UserSecretsId = options.UserSecretsId,
-				SecretsAssembly = options.SecretsAssembly,
-				UserSecretsRoot = options.UserSecretsRoot,
-				TimeProvider = options.TimeProvider,
-				Random = options.Random,
-				ReadOnly = options.ReadOnly,
-				Oracle = options.Oracle,
-				Scope = options.Scope,
-			},
-			cancellationToken
-		).ConfigureAwait(false);
+		var result = await HttpFileRunner.RunAsync(file, options.Client, RunOptions(options), cancellationToken).ConfigureAwait(false);
 		var failures = result.Failures.Select(f => new HttpFileFailure(f.Line, HttpTranscript.Heading(f.Request, f.Case), result.Redact(f.Message))).ToList();
 		return new HttpTranscript(
 			full,
@@ -336,6 +318,23 @@ public static partial class HttpFileSnapshot
 			],
 		};
 	}
+
+	/// <summary>The parser's run options for <paramref name="options"/>; shared by transcripts and load runs.</summary>
+	internal static HttpFileRunOptions RunOptions(HttpFileSnapshotOptions options) =>
+		new()
+		{
+			Environment = options.Environment,
+			Variables = options.Variables,
+			Secrets = options.Secrets,
+			UserSecretsId = options.UserSecretsId,
+			SecretsAssembly = options.SecretsAssembly,
+			UserSecretsRoot = options.UserSecretsRoot,
+			TimeProvider = options.TimeProvider,
+			Random = options.Random,
+			ReadOnly = options.ReadOnly,
+			Oracle = options.Oracle,
+			Scope = options.Scope,
+		};
 
 	/// <summary>
 	/// Compares the transcript with the file's verified snapshot. A run that stopped at a failing request fails even
