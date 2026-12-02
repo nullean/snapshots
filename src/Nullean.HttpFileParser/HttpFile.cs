@@ -83,10 +83,10 @@ public sealed class HttpFileVariable
 	public override string ToString() => $"@{Name} = {Value}";
 }
 
-/// <summary>Per-request settings from comment lines before the request: <c>@no-redirect</c>, <c>@no-cookie-jar</c>, <c>@timeout</c>, <c>@readonly</c>, <c>@expect</c> and <c>@each</c>.</summary>
+/// <summary>Per-request settings from comment lines before the request: <c>@no-redirect</c>, <c>@no-cookie-jar</c>, <c>@timeout</c>, <c>@readonly</c>, <c>@expect</c>, <c>@each</c> and <c>@continue-on-failure</c>.</summary>
 public sealed class HttpFileDirectives
 {
-	internal static HttpFileDirectives None { get; } = new(false, false, null, false, [], []);
+	internal static HttpFileDirectives None { get; } = new(false, false, null, false, [], [], false);
 
 	internal HttpFileDirectives(
 		bool noRedirect,
@@ -94,9 +94,11 @@ public sealed class HttpFileDirectives
 		TimeSpan? timeout,
 		bool readOnly,
 		IReadOnlyList<HttpExpectation> expectations,
-		IReadOnlyList<HttpFileEach> each
+		IReadOnlyList<HttpFileEach> each,
+		bool continueOnFailure
 	)
 	{
+		ContinueOnFailure = continueOnFailure;
 		NoRedirect = noRedirect;
 		NoCookieJar = noCookieJar;
 		Timeout = timeout;
@@ -114,8 +116,8 @@ public sealed class HttpFileDirectives
 
 	/// <summary>
 	/// <c>@expect</c> lines, in file order: <c>@expect status 200</c> (or <c>2xx</c>), <c>@expect header content-type ~ json</c>
-	/// and <c>@expect json $.items[*].name contains "lamp"</c>. The runner checks them after the response and stops at the
-	/// first that does not hold.
+	/// and <c>@expect json $.items[*].name contains "lamp"</c>. The runner checks them after the response and, unless the request has
+	/// <see cref="ContinueOnFailure"/>, stops at the first that does not hold.
 	/// </summary>
 	public IReadOnlyList<HttpExpectation> Expectations { get; }
 
@@ -124,6 +126,12 @@ public sealed class HttpFileDirectives
 	/// several). Each case runs the request with the names bound as variables and is its own section of the transcript.
 	/// </summary>
 	public IReadOnlyList<HttpFileEach> Each { get; }
+
+	/// <summary>
+	/// <c>@continue-on-failure</c>: when this request fails (an <c>@expect</c> that does not hold, or a request that cannot be
+	/// resolved, sent or read) the runner records the failure and runs the next request instead of stopping.
+	/// </summary>
+	public bool ContinueOnFailure { get; }
 
 	/// <summary><c>@no-redirect</c>: a 3xx response is the result; the runner does not follow it.</summary>
 	public bool NoRedirect { get; }

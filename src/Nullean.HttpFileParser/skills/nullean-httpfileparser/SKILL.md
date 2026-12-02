@@ -52,6 +52,7 @@ var options = new HttpFileRunOptions
 
 ## Gotchas
 
+- `# @continue-on-failure` keeps the run going after that request fails; `Failures` holds every failure in file order, `Failure` is the first, `Succeeded` is false if any.
 - `Succeeded` only means every request ran. A 404 or 500 is a response. Add `# @expect status 2xx` to fail on it.
 - `HttpFile.Parse(text)` defaults the path to `request.http`, so body files and `http-client.env.json` resolve
   from the working folder. Pass the real path.

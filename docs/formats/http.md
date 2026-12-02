@@ -141,7 +141,7 @@ Connection refused (localhost:5000)
 ## Expectations
 
 A comment before a request can state what its response must be. The runner checks each one after the response and
-stops the run at the first that does not hold, in either [transcript mode](#a-live-service-and-variants):
+stops the run at the first that does not hold (unless the request [continues on failure](#continue-after-a-failure)), in either [transcript mode](#a-live-service-and-variants):
 
 ```text
 # @expect status 200
@@ -213,7 +213,8 @@ rows a `$case` when their values are long or may be reordered. Two cases with on
 A case variable beats a variable of the same name from the file, the environment or `Variables`: otherwise every case
 would send the same request. `$randomInt` and `$guid` inside a case come from `Random`, so a seeded run repeats.
 
-A case that fails (an unmet `@expect`, a refused connection) stops the run at that case, as any request does.
+A case that fails (an unmet `@expect`, a refused connection, an oracle reason) stops the run at that case, as any request does,
+unless the request has `# @continue-on-failure`: then every failing case is reported with its label and the other cases still run.
 
 ### An oracle for cases with no pinned value
 
@@ -237,6 +238,32 @@ The failure names the request and the case; the response is already in the trans
 Request stopped at http/fuzz.http:3: POST {{host}}/docs/_mcp [tool=search_docs, limit=-1]
 oracle: a server error
 ```
+
+## Continue after a failure
+
+A request that is one of several independent checks says so with `# @continue-on-failure`. When it fails (an `@expect`
+that does not hold, or a request that cannot be resolved, sent or read) the runner records the failure and sends the
+next request instead of stopping. Each such request reports its own result, and the run still fails:
+
+```text
+# @continue-on-failure
+# @expect status 400
+POST {{host}}/rpc
+
+{"jsonrpc": "1.0", "id": 1, "method": "ping"}
+
+###
+# @continue-on-failure
+# @expect status 400
+POST {{host}}/rpc
+
+{"jsonrpc": "2.0", "id": 2, "method": "ping"
+```
+
+Without the directive nothing changes: the first failure stops the run. A failed run lists every failure, in file order
+(`HttpFileRunResult.Failures`, `HttpTranscript.Failures`); `Failure` is the first. A later request can still read an
+earlier response through `{{name.response...}}`, and a reference to a request that failed to answer is a failure of its own.
+A read-only run still stops at a refused write.
 
 ## Read-only runs
 

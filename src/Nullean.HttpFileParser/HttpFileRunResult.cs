@@ -215,13 +215,13 @@ public sealed class HttpFileRunResult
 	internal HttpFileRunResult(
 		HttpFile file,
 		IReadOnlyList<HttpFileExchange> exchanges,
-		HttpFileRunFailure? failure,
+		IReadOnlyList<HttpFileRunFailure> failures,
 		IReadOnlyList<HttpSensitiveValue> sensitive
 	)
 	{
 		File = file;
 		Exchanges = exchanges;
-		Failure = failure;
+		Failures = failures;
 		SensitiveValues = sensitive;
 		_byLength = SortForRedaction(sensitive);
 	}
@@ -232,10 +232,17 @@ public sealed class HttpFileRunResult
 	/// <summary>The exchanges, in file order, up to the failure. They hold what went over the wire: use <see cref="Redact(HttpFileExchange)"/> before showing them.</summary>
 	public IReadOnlyList<HttpFileExchange> Exchanges { get; }
 
-	/// <summary>Why the run stopped early; <see langword="null"/> when every request ran.</summary>
-	public HttpFileRunFailure? Failure { get; }
+	/// <summary>The first failure; <see langword="null"/> when every request ran and met its <c>@expect</c> lines.</summary>
+	public HttpFileRunFailure? Failure => Failures.Count > 0 ? Failures[0] : null;
 
-	/// <summary>Whether every request ran. An error status (404, 500) is still a response, not a failure.</summary>
+	/// <summary>
+	/// Every failure, in file order. The run stops at the first one unless the request has <c># @continue-on-failure</c>,
+	/// so it holds more than one only when earlier failures were continued past; the last one is the one that stopped the
+	/// run, unless it was continued past too.
+	/// </summary>
+	public IReadOnlyList<HttpFileRunFailure> Failures { get; }
+
+	/// <summary>Whether every request ran and met its expectations. An error status (404, 500) is still a response, not a failure.</summary>
 	public bool Succeeded => Failure is null;
 
 	/// <summary>Every sensitive value the run used, with the reference that stands for it.</summary>

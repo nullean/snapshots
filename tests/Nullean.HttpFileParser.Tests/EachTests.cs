@@ -206,4 +206,36 @@ public class EachTests
 		result.Failure!.Message.Should().StartWith("@expect status 200 failed");
 		calls.Should().Be(0);
 	}
+
+	[Test]
+	public async Task ContinueOnFailureReportsEachFailedCaseOfAnEachRequestAndRunsTheRest()
+	{
+		await using var server = new TestServer();
+		var file = Write("# @continue-on-failure\n# @each q in ok, bad, bad2, fine\nGET {{host}}/echo?q={{q}}\n\n###\nGET {{host}}/target");
+		var seen = new List<string?>();
+
+		var result = await HttpFileRunner.RunAsync(file, options: Host(server, e =>
+		{
+			seen.Add(e.Case);
+			return e.Case is "q=bad" or "q=bad2" ? "the body echoed bad input" : null;
+		}));
+
+		seen.Should().Equal("q=ok", "q=bad", "q=bad2", "q=fine", null);
+		result.Failures.Select(f => f.Case).Should().Equal("q=bad", "q=bad2");
+		result.Failures.Should().OnlyContain(f => f.Message == "oracle: the body echoed bad input");
+		result.Exchanges.Should().HaveCount(5);
+		result.Succeeded.Should().BeFalse();
+	}
+
+	[Test]
+	public async Task WithoutContinueOnFailureTheFirstFailedCaseStopsTheRunEvenWhenALaterRequestContinues()
+	{
+		await using var server = new TestServer();
+		var file = Write("# @each q in ok, bad, never\nGET {{host}}/echo?q={{q}}\n\n###\n# @continue-on-failure\nGET {{host}}/target");
+
+		var result = await HttpFileRunner.RunAsync(file, options: Host(server, e => e.Case == "q=bad" ? "bad" : null));
+
+		result.Failures.Should().ContainSingle().Which.Case.Should().Be("q=bad");
+		result.Exchanges.Should().HaveCount(2);
+	}
 }

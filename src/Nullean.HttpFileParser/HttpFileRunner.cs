@@ -8,7 +8,7 @@ namespace Nullean.HttpFileParser;
 /// <summary>
 /// Runs the requests of a <see cref="HttpFile"/> in order against an <see cref="HttpClient"/>, resolving variables,
 /// following redirects itself and decoding compressed bodies. The run stops at the first request that cannot be
-/// resolved, sent or read; an error status is a response, not a failure.
+/// resolved, sent or read, unless that request has <c># @continue-on-failure</c>; an error status is a response, not a failure.
 /// </summary>
 public static class HttpFileRunner
 {
@@ -50,11 +50,13 @@ public static class HttpFileRunner
 		}
 
 		var exchanges = new List<HttpFileExchange>();
-		HttpFileRunFailure? failure = null;
+		var failures = new List<HttpFileRunFailure>();
 		try
 		{
 			foreach (var request in file.Requests)
 			{
+				// A refused write in a read-only run is never continued past, whatever the request says.
+				var stops = !request.Directives.ContinueOnFailure || (options.ReadOnly && RefusedAsWrite(request) is not null);
 				List<HttpFileCase> cases;
 				try
 				{
@@ -62,18 +64,30 @@ public static class HttpFileRunner
 				}
 				catch (ResolveException e)
 				{
-					failure = Fail(file, request, e.Line, e.Message, null, resolver, null);
-					break;
+					failures.Add(Fail(file, request, e.Line, e.Message, null, resolver, null));
+					if (stops)
+						break;
+					continue;
 				}
+				var stopped = false;
 				foreach (var @case in cases)
 				{
 					resolver.Case = @case.Variables;
-					failure = await RunCaseAsync(file, request, @case, client, cookies, resolver, options, exchanges, cancellationToken).ConfigureAwait(false);
-					if (failure is not null)
+					var failure = await RunCaseAsync(file, request, @case, client, cookies, resolver, options, exchanges, cancellationToken).ConfigureAwait(
+						false
+					);
+					if (failure is null)
+						continue;
+					// Every case of an @each request reports its own failure; @continue-on-failure goes on with the next case.
+					failures.Add(failure);
+					if (stops)
+					{
+						stopped = true;
 						break;
+					}
 				}
 				resolver.Case = null;
-				if (failure is not null)
+				if (stopped)
 					break;
 			}
 		}
@@ -82,7 +96,7 @@ public static class HttpFileRunner
 			if (ownsClient)
 				client.Dispose();
 		}
-		return new HttpFileRunResult(file, exchanges, failure, [.. resolver.Sensitive]);
+		return new HttpFileRunResult(file, exchanges, failures, [.. resolver.Sensitive]);
 	}
 
 	private static async Task<HttpFileRunFailure?> RunCaseAsync(

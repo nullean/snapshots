@@ -43,6 +43,22 @@ public class HttpFileRunTests
 		""";
 
 	[Test]
+	public async Task ContinuedFailuresAreEachNamedAndFailTheSnapshot()
+	{
+		var file = Files(
+			("probe.http", "# @continue-on-failure\n# @expect status 200\nGET {{host}}/api/missing\n\n###\n# @continue-on-failure\n# @expect status 200\nGET {{host}}/api/text\n\n###\n# @expect status 200\nGET {{host}}/api/missing")
+		);
+
+		var transcript = await HttpFileSnapshot.RunAsync(file, new HttpFileSnapshotOptions { Variables = Host() });
+		var result = HttpFileSnapshot.WithFailure(transcript, new SnapshotResult(true, null, string.Empty, string.Empty, string.Empty));
+
+		transcript.Failures.Should().HaveCount(2);
+		transcript.Text.Should().Contain("## GET {{host}}/api/text");
+		result.Passed.Should().BeFalse();
+		result.FailureMessage.Should().StartWith("2 requests failed:").And.Contain(":2: GET {{host}}/api/missing").And.Contain(":11: GET {{host}}/api/missing");
+	}
+
+	[Test]
 	[Arguments(TranscriptMode.Compare)]
 	[Arguments(TranscriptMode.Off)]
 	public async Task AnUnmetExpectationStopsTheRunInBothTranscriptModes(TranscriptMode mode)

@@ -134,6 +134,12 @@ public sealed record HttpTranscript(string File, string Text, HttpFileFailure? F
 	public string? Variant { get; init; }
 
 	/// <summary>
+	/// Every failed request, in file order: more than one only when requests carry <c># @continue-on-failure</c>.
+	/// <see cref="Failure"/> is the first.
+	/// </summary>
+	public IReadOnlyList<HttpFileFailure> Failures { get; init; } = Failure is null ? [] : [Failure];
+
+	/// <summary>
 	/// Renders the exchanges of <paramref name="result"/>, redacted, writing <paramref name="headers"/> on top of the defaults.
 	/// With <paramref name="shape"/> the bodies are written as their shape (see <see cref="TranscriptMode.Shape"/>).
 	/// </summary>
@@ -298,9 +304,14 @@ public static partial class HttpFileSnapshot
 			},
 			cancellationToken
 		).ConfigureAwait(false);
-		var failure = result.Failure is { } f ? new HttpFileFailure(f.Line, HttpTranscript.Heading(f.Request, f.Case), result.Redact(f.Message)) : null;
-		return new HttpTranscript(full, HttpTranscript.Render(result, options.Headers, options.Transcript == TranscriptMode.Shape, options.BaseUrl), failure)
+		var failures = result.Failures.Select(f => new HttpFileFailure(f.Line, HttpTranscript.Heading(f.Request, f.Case), result.Redact(f.Message))).ToList();
+		return new HttpTranscript(
+			full,
+			HttpTranscript.Render(result, options.Headers, options.Transcript == TranscriptMode.Shape, options.BaseUrl),
+			failures.FirstOrDefault()
+		)
 		{
+			Failures = failures,
 			// The text is already the shape, so it is compared like any other.
 			Mode = options.Transcript == TranscriptMode.Shape ? TranscriptMode.Compare : options.Transcript,
 			Variant = options.Variant,
@@ -330,7 +341,9 @@ public static partial class HttpFileSnapshot
 	{
 		if (transcript.Failure is not { } failure)
 			return result;
-		var stopped = $"Request stopped at {failure.Describe(Relative(transcript.File))}";
+		var stopped = transcript.Failures.Count > 1
+			? $"{transcript.Failures.Count} requests failed:\n" + string.Join("\n", transcript.Failures.Select(f => f.Describe(Relative(transcript.File))))
+			: $"Request stopped at {failure.Describe(Relative(transcript.File))}";
 		return result with { Passed = false, FailureMessage = result.FailureMessage is { } message ? stopped + "\n" + message : stopped, };
 	}
 
