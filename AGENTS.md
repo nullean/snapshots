@@ -52,8 +52,9 @@ release-drafter keeps a draft release current from the labels of merged pull req
 exactly one release label (`pr-labels.yml` enforces it). **Publishing the draft** releases: it creates the tag and runs
 `ci.yml` on it. Its `main-green` job waits for main's push run of `ci.yml` on the released commit and fails unless it
 passed; only then are the packages packed and the `release` job pushes them to nuget.org and attaches them to the
-release. A release runs no tests of its own, and macOS runs only on pushes to main (plus the osx-arm64 AOT pack on a
-release). Pushing a tag on its own does nothing. In 0.x a `breaking` label bumps the minor version; 1.0 is the
+release. A release runs no tests of its own. macOS never runs in `ci.yml` (its runners queue for over an hour and have frozen, which
+would hold `main-green`): its tests and an osx-arm64 AOT compile run in `macos.yml` on pushes to main, and the release
+only packs osx-arm64. Pushing a tag on its own does nothing. In 0.x a `breaking` label bumps the minor version; 1.0 is the
 maintainer's call. See the [releasing](.claude/skills/releasing/SKILL.md) and
 [breaking-changes](.claude/skills/breaking-changes/SKILL.md) skills, and `mise run release` for the current draft.
 

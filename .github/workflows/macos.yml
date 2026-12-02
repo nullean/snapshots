@@ -1,0 +1,129 @@
+name: macOS
+
+# macOS runners are severely constrained: a job can wait over an hour for one, and a runner has frozen mid-test. That must
+# not hold a release, and ci.yml's main-green waits for ci.yml's push run, so every macOS job lives here instead. A failure
+# here is a red run on main to fix, not a gate on releasing.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # MinVer derives the version from tags, so the full tag list must be present.
+      - run: git fetch --prune --tags
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1" # dotnet versions share one DOTNET_ROOT; installing them in parallel races
+
+      - name: Build
+        run: dotnet build -c Release
+
+      # Every test project but the Chrome-driven one (the browser job below), one at a time, so a failure names its project.
+      - name: Test
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          failed=0
+          for project in tests/*/*.csproj; do
+            if [ "$(basename "$project")" = "Nullean.Snapshots.Browser.Tests.csproj" ]; then
+              echo "Skipping $project here: it runs in the browser job."
+              continue
+            fi
+            dotnet test -c Release --no-build --project "$project" || failed=1
+          done
+          exit $failed
+
+  # The Chrome-driven tests, apart from the job above: they are the main suspect when the runner freezes. continue-on-error
+  # keeps a failure from failing the run, but the tests still fail in this job's result if Chrome is missing or cannot start.
+  browser:
+    name: Browser tests (macos-latest)
+    runs-on: macos-latest
+    # A healthy run takes 1-2 minutes; when the runner freezes nothing else answers either, so do not wait long for it.
+    timeout-minutes: 10
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - run: git fetch --prune --tags
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1"
+
+      - name: Build
+        run: dotnet build tests/Nullean.Snapshots.Browser.Tests -c Release
+
+      # One test at a time: with the default parallelism the job froze the whole runner on 4 of 4 recent runs (#64), while every
+      # test of the slowest class passed on its own and the whole project passed one test at a time. --timeout ends the run itself
+      # before the step's limit and says which tests were still running; the diagnostic log is uploaded even when cancelled.
+      - name: Test
+        timeout-minutes: 10
+        run: >
+          dotnet test -c Release --no-build --project tests/Nullean.Snapshots.Browser.Tests
+          --maximum-parallel-tests 1 --timeout 6m --output Detailed
+          --diagnostic --diagnostic-verbosity Information --diagnostic-output-directory "$GITHUB_WORKSPACE/.artifacts/diagnostics"
+
+      - name: Upload the diagnostic log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-macos-diagnostics
+          path: .artifacts/diagnostics
+          if-no-files-found: ignore
+
+  # Native AOT only compiles on macOS: catch a break before a release's osx-arm64 pack does.
+  aot:
+    name: AOT compile (osx-arm64)
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - run: git fetch --prune --tags
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1"
+
+      - name: Pack the native tool for osx-arm64
+        run: dotnet pack src/Nullean.Snapshots.Cli -c Release -r osx-arm64 -o .artifacts/package-output
+
+      - name: Report the native binary size
+        run: |
+          BINARY=$(find .artifacts/bin/Nullean.Snapshots.Cli -path "*release_osx-arm64/native/snap" -type f | head -1)
+          [[ -n "$BINARY" ]] || { echo "no native binary found"; exit 1; }
+          ls -la "$BINARY"

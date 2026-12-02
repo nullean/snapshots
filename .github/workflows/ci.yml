@@ -18,12 +18,14 @@ concurrency:
 permissions:
   contents: read
 
-# What runs when (macOS runners are severely constrained, so macOS runs only on a push to main, plus the osx-arm64 AOT pack
-# on a release, because macOS AOT only compiles on macOS):
+# What runs when (macOS runners are severely constrained and have frozen mid-run, so no macOS job is in this workflow's
+# push run: main-green waits for that run, and a macOS leg stuck in the queue or frozen would hold every release. macOS
+# tests run in macos.yml instead; the one macOS job here is the osx-arm64 AOT pack on a release, because macOS AOT only
+# compiles on macOS):
 #   pull requests     build, test and pack the libraries on linux and windows
-#   main              that on macos too, the macOS browser tests, the native AOT pack for every RID on a matching runner,
-#                     the root and portable 'any' tool packages, and an install-and-run smoke test on each OS
-#   manual            as main, without macOS
+#   main              that, the native AOT pack for the other RIDs on a matching runner, the root and portable 'any'
+#                     tool packages, and an install-and-run smoke test on linux and windows
+#   manual            as main
 #   releases          no tests: main-green waits for main's run on the released commit and fails unless it passed; then
 #                     the libraries are packed on linux, the tool packages on every RID, and the release job publishes
 
@@ -50,10 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         os: >-
-          ${{ fromJSON(
-            (github.event_name == 'push' && '["ubuntu-latest", "windows-latest", "macos-latest"]')
-            || (github.event_name == 'release' && '["ubuntu-latest"]')
-            || '["ubuntu-latest", "windows-latest"]') }}
+          ${{ fromJSON(github.event_name == 'release' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     name: Build and test (${{ matrix.os }})
     timeout-minutes: 20
@@ -81,11 +80,7 @@ jobs:
         if: github.event_name != 'release'
         run: dotnet tool restore && dotnet curb check .
 
-      # The macOS job has been cancelled in two ways. Most often it never got a runner at all (no steps, cancelled at exactly
-      # 15 minutes: GitHub's macOS pool was full), which only a re-run fixes. The other time it had a runner and the Test step
-      # froze: the whole VM stops answering, so not even this step's timeout fires and GitHub discards the log. The cause is
-      # not known, and the Chrome-driven tests are the main suspect, so on macOS they run in their own job below, which does
-      # not gate a release. Every other test project runs on every OS, one project at a time, so a failure names its project.
+      # Every test project runs, one at a time, so a failure names its project. macOS runs them in macos.yml.
       - name: Test
         if: github.event_name != 'release'
         timeout-minutes: 10
@@ -93,10 +88,6 @@ jobs:
         run: |
           failed=0
           for project in tests/*/*.csproj; do
-            if [ "$RUNNER_OS" = "macOS" ] && [ "$(basename "$project")" = "Nullean.Snapshots.Browser.Tests.csproj" ]; then
-              echo "Skipping $project here: it runs in the browser-macos job."
-              continue
-            fi
             dotnet test -c Release --no-build --project "$project" || failed=1
           done
           exit $failed
@@ -119,59 +110,8 @@ jobs:
           path: .artifacts/package-output/*.nupkg
           if-no-files-found: error
 
-  # The Chrome-driven tests on macOS, apart from the build job above so that a frozen runner cannot hold up a release: this job
-  # is not in the release job's needs, and continue-on-error keeps a failure from failing the workflow run. The tests still run
-  # on macOS and still fail, in this job's result, if Chrome is missing or cannot start. Like every macOS test job, only on a
-  # push to main.
-  browser-macos:
-    if: github.event_name == 'push'
-    runs-on: macos-latest
-    name: Browser tests (macos-latest)
-    # A healthy run takes 1-2 minutes; when the runner freezes nothing else answers either, so do not wait long for it.
-    timeout-minutes: 10
-    continue-on-error: true
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      # MinVer derives the version from tags, so the full tag list must be present.
-      - run: git fetch --prune --tags
-        shell: bash
-
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
-        with:
-          cache: false # this workflow publishes what these jobs build; never restore a cache a PR could have written
-        env:
-          MISE_JOBS: "1" # dotnet versions share one DOTNET_ROOT; installing them in parallel races
-
-      - name: Build
-        run: dotnet build tests/Nullean.Snapshots.Browser.Tests -c Release
-
-      # One test at a time: with the default parallelism the job froze the whole runner on 4 of 4 recent runs (#64), while every test of the
-      # slowest class passed on its own and the whole project passed one test at a time.
-      # A freeze here left no log (#64). --timeout ends the run itself, before the step's limit, and says which tests were still running;
-      # --output Detailed lists every test as it finishes, so the last line shows where it stopped, and the diagnostic log is uploaded
-      # even when the step is cancelled. A runner that freezes completely still answers nothing, and then the log shows how far it got.
-      - name: Test
-        timeout-minutes: 10
-        run: >
-          dotnet test -c Release --no-build --project tests/Nullean.Snapshots.Browser.Tests
-          --maximum-parallel-tests 1 --timeout 6m --output Detailed
-          --diagnostic --diagnostic-verbosity Information --diagnostic-output-directory "$GITHUB_WORKSPACE/.artifacts/diagnostics"
-
-      - name: Upload the diagnostic log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-macos-diagnostics
-          path: .artifacts/diagnostics
-          if-no-files-found: ignore
-
-  # Native AOT cannot cross-compile between operating systems, so each RID packs on a matching runner. osx-arm64 runs on a
-  # push to main and on a release, where it is the one macOS job; workflow_dispatch packs the other four.
+  # Native AOT cannot cross-compile between operating systems, so each RID packs on a matching runner. osx-arm64 runs only on a
+  # release, where it is the one macOS job here (macos.yml compiles it on pushes to main).
   aot-pack:
     needs: main-green
     if: >-
@@ -181,7 +121,7 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON((github.event_name == 'push' || github.event_name == 'release')
+          ${{ fromJSON(github.event_name == 'release'
             && '[{"rid":"linux-x64","runner":"ubuntu-latest"},{"rid":"linux-arm64","runner":"ubuntu-24.04-arm"},{"rid":"win-x64","runner":"windows-latest"},{"rid":"win-arm64","runner":"windows-11-arm"},{"rid":"osx-arm64","runner":"macos-latest"}]'
             || '[{"rid":"linux-x64","runner":"ubuntu-latest"},{"rid":"linux-arm64","runner":"ubuntu-24.04-arm"},{"rid":"win-x64","runner":"windows-latest"},{"rid":"win-arm64","runner":"windows-11-arm"}]') }}
     runs-on: ${{ matrix.runner }}
@@ -265,17 +205,14 @@ jobs:
           if-no-files-found: error
 
   # Installs the packed tool from a local feed and runs it, once installed and once through dnx. Not on a release, which
-  # relies on main's run of it; macOS only on a push to main.
+  # relies on main's run of it; macOS is not covered.
   tool-smoke:
     if: github.event_name != 'release'
     needs: [aot-pack, tool-pack]
     strategy:
       fail-fast: false
       matrix:
-        os: >-
-          ${{ fromJSON(github.event_name == 'push'
-            && '["ubuntu-latest", "windows-latest", "macos-latest"]'
-            || '["ubuntu-latest", "windows-latest"]') }}
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     name: Tool smoke test (${{ matrix.os }})
     timeout-minutes: 15
