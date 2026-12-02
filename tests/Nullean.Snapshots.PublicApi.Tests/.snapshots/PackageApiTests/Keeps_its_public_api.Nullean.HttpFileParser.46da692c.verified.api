@@ -1,5 +1,5 @@
 assembly Nullean.HttpFileParser
-using System: Exception, Func<,>, Random, TimeProvider, Uri, Version
+using System: Exception, Func<,>, InvalidOperationException, Random, TimeProvider, Uri, Version
 using struct System: ReadOnlySpan<>, TimeSpan
 using interface System: IEquatable<>
 using System.Collections.Generic: IEnumerable<>, IReadOnlyDictionary<,>, IReadOnlyList<>, IReadOnlySet<>
@@ -9,6 +9,12 @@ using struct System.Threading: CancellationToken
 using System.Threading.Tasks: Task<>
 
 namespace Nullean.HttpFileParser
+  sealed class CommandSecretProvider
+    CommandSecretProvider(string fileName, IEnumerable<string>? arguments = null, TimeSpan lifetime = default, string? workingDirectory = null, TimeProvider? timeProvider = null, TimeSpan? timeout = default)
+    string GetValue()
+    void Invalidate()
+    static Func<string, string?> Lookup(IReadOnlyDictionary<string, CommandSecretProvider> providers, Func<string, string?>? fallback = null)
+
   sealed class HttpEnvironment
     const string FileName = "http-client.env.json"
     const string PrivateFileName = "http-client.private.env.json"
@@ -314,3 +320,6 @@ namespace Nullean.HttpFileParser
     string Reference { get; }
     string Value { get; }
     override string ToString()
+
+  sealed class SecretProviderException : InvalidOperationException
+    SecretProviderException(string message)

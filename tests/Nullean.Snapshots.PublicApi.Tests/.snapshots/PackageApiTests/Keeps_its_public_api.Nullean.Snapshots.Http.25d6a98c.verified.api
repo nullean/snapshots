@@ -5,17 +5,23 @@ using struct Nullean.Snapshots: TranscriptMode
 using Nullean.Snapshots.Differences: DifferenceFacts, IRuleTarget, RuleTargets, RuleToken, SiteComparisonResult
 using struct Nullean.Snapshots.Differences: RuleVerb
 using Nullean.Snapshots.Trees: Node, SeqNode, TreeDiffOptions, TreeSnapshotFormat
-using System: Func<,>, Random, TimeProvider, Uri
+using System: Func<,>, Func<>, Random, TimeProvider, Uri
 using struct System: TimeSpan
-using interface System: IEquatable<>
+using interface System: IDisposable, IEquatable<>
 using System.Collections.Generic: IEnumerable<>, IReadOnlyCollection<>, IReadOnlyDictionary<,>, IReadOnlyList<>, IReadOnlySet<>
-using System.Net.Http: HttpClient, HttpResponseMessage
+using System.Net.Http: HttpClient, HttpMessageHandler, HttpResponseMessage
 using System.Reflection: Assembly
 using System.Runtime.CompilerServices: CallerFilePathAttribute
 using struct System.Threading: CancellationToken
 using System.Threading.Tasks: Task<>
 
 namespace Nullean.Snapshots.Http
+  sealed class AuthProxy : IDisposable
+    Uri Url { get; }
+    void Dispose()
+    static AuthProxy Start(Uri upstream, IReadOnlyDictionary<string, Func<string>> headers, HttpMessageHandler? handler = null)
+    static AuthProxy StartBearer(Uri upstream, Func<string> token, HttpMessageHandler? handler = null)
+
   sealed class HttpCompareOptions
     HttpCompareOptions()
     required Uri Baseline { get; init; }

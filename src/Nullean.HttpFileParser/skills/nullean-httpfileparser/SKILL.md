@@ -70,6 +70,9 @@ var options = new HttpFileRunOptions
 - The runner follows redirects itself. Give it a client with `AllowAutoRedirect = false`, or `# @no-redirect` is
   ignored. Its cookie jar is used only when `client` is `null`.
 - `Exchanges` hold raw secrets. Redact before logging; `Failure` messages are already redacted.
+- A secret from a login command: `new CommandSecretProvider("gh", ["auth", "token"], TimeSpan.FromMinutes(30))`
+  (stdout, cached until it expires) answers `Secrets` through `CommandSecretProvider.Lookup(...)`. No shell; a
+  failing command is a `Failure` naming the secret, never its output.
 - A secret or env value shorter than 4 characters fails the run: too short to redact safely.
 - `Validate` cannot check `$processEnv`, `$dotenv` or secrets. A timeout is a `Failure`; cancellation throws.
 - `ReadOnly` refuses any request that is not GET, HEAD or OPTIONS unless it has `# @readonly`.

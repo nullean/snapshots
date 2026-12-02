@@ -426,6 +426,43 @@ await HttpFileTest.RunAsync(file, new()
 `UserSecretsId`, else the `[UserSecretsId]` of `SecretsAssembly` (typically the app's assembly), else
 `<UserSecretsId>` in the nearest project file above the `.http` file.
 
+### A token from a command
+
+A login that is not an environment variable or a user secret (an OAuth client, `az account get-access-token`,
+`gh auth token`) plugs in as a command. `CommandSecretProvider` runs it, takes its standard output as the secret and
+keeps that for the lifetime you give it, then runs it again:
+
+```csharp
+var token = new CommandSecretProvider("gh", ["auth", "token"], lifetime: TimeSpan.FromMinutes(30));
+await HttpFileTest.RunAsync(file, new()
+{
+    Client = client,
+    Secrets = CommandSecretProvider.Lookup(new Dictionary<string, CommandSecretProvider> { ["Token"] = token }, name => configuration[name]),
+});
+```
+
+`{{$secret Token}}` now gets the token, and it is redacted like any secret. The command runs directly, not through a
+shell, and a command that fails, times out or prints nothing fails the run with a message naming the secret and the
+exit code; the output is never in it. The same provider's `GetValue()` serves the proxy below.
+
+## A proxy that adds the credentials for an external tool
+
+A tool that only knows an unauthenticated server can be pointed at a protected one through `AuthProxy`
+(`Nullean.Snapshots.Http`), a local reverse proxy that sets headers on every request it passes on:
+
+```csharp
+using var proxy = AuthProxy.StartBearer(new Uri("https://api.example.com/"), () => token.GetValue());
+// point the tool at proxy.Url, for example http://127.0.0.1:53211/
+```
+
+`Start` takes any headers (`name` then a function giving the value, read per request, so a renewed token is picked
+up). Two things are handled so that every caller does not rediscover them: header names match case-insensitively
+(the injected `Authorization` replaces a client's own `authorization`, instead of being sent next to it), and
+`Host`, `Accept-Encoding`, `Content-Length`, `Content-Encoding` and `Transfer-Encoding` are not forwarded in either
+direction. The proxy asks the upstream for a decoded body and gives the client that body with its own length, so
+decompression on one side cannot desync the framing on the other. Bodies are buffered, so it suits API calls, not
+streaming. Header values are never logged or written.
+
 ## Compression
 
 Bodies are always written decoded. The runner's own client decompresses gzip, deflate and brotli; with a client of
