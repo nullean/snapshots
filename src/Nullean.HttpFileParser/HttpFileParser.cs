@@ -77,6 +77,7 @@ internal sealed class HttpFileParser
 		var continueOnFailure = false;
 		List<HttpExpectation> expectations = [];
 		List<HttpFileEach> each = [];
+		HttpKnownFault? knownFault = null;
 		var hasDirective = false;
 		var k = start;
 		for (; k < end; k++)
@@ -169,6 +170,15 @@ internal sealed class HttpFileParser
 						else
 							Error(k, eachProblem);
 						break;
+					case "known-fault":
+						hasDirective = true;
+						if (argument.Length == 0)
+							Error(k, "'@known-fault' needs the issue it documents, e.g. '# @known-fault https://github.com/org/repo/issues/12'");
+						else if (knownFault is not null)
+							Error(k, "a request has one '@known-fault'");
+						else
+							knownFault = new HttpKnownFault(k + 1, argument);
+						break;
 					case "prompt":
 						Error(
 							k,
@@ -203,7 +213,17 @@ internal sealed class HttpFileParser
 			return;
 		}
 
-		ParseRequest(k, end, name ?? separatorName, new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations, each, continueOnFailure));
+		if (knownFault is not null && expectations.Count == 0)
+			Error(knownFault.Line - 1, "'@known-fault' needs an '@expect' on the request: it marks an expectation that does not hold yet");
+		if (expectations.Count > 1 && expectations.FirstOrDefault(e => e.IsTransportRefused) is { } refused)
+			Error(refused.Line - 1, "'@expect transport refused' stands alone: a refused request has no response for the other '@expect' lines to check");
+
+		ParseRequest(
+			k,
+			end,
+			name ?? separatorName,
+			new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations, each, continueOnFailure, knownFault)
+		);
 	}
 
 	private int SkipScript(int k, int end)

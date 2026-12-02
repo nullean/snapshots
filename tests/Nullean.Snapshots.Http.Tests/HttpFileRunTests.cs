@@ -113,6 +113,18 @@ public class HttpFileRunTests
 	}
 
 	[Test]
+	public async Task AKnownFaultIsReportedOnTheTranscriptAndDoesNotFailTheRun()
+	{
+		var file = Files(("fault.http", "# @known-fault #12\n# @expect status 200\nGET {{host}}/api/missing\n\n###\nGET {{host}}/api/text"));
+
+		var transcript = await HttpFileSnapshot.RunAsync(file, new HttpFileSnapshotOptions { Variables = Host() });
+
+		transcript.Failure.Should().BeNull();
+		transcript.KnownFaults.Should().Equal("GET {{host}}/api/missing @known-fault #12: @expect status 200 failed: the response was 404 Not Found");
+		transcript.Text.Should().Contain("## GET {{host}}/api/missing").And.Contain("## GET {{host}}/api/text");
+	}
+
+	[Test]
 	public async Task AReadOnlyRunRefusesAPostUnlessItIsMarkedReadonly()
 	{
 		var refused = Files(("w.http", "GET {{host}}/api/text\n\n###\nPOST {{host}}/api/echo\n\nhi"));
