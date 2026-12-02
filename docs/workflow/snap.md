@@ -154,7 +154,21 @@ a failure.
 
 `snap http load` offers load to the service the same files call, and is described [below](#load-over-http-files).
 
-These three are the only commands that do more than read and write files.
+## Process snapshots
+
+`snap process run` runs a program with an explicit argument list (no shell) and compares its exit code, stdout and
+stderr with a verified file, as a test would; see [process snapshots](../formats/process.md):
+
+```sh
+snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -tls1_2
+```
+
+The command goes after `--`. It writes received files for `snap review`, never accepts and never writes the run manifest.
+Exit codes: 0 matches, 1 differs, 2 usage. The program's own exit code is pinned, not a failure.
+The program does not inherit the environment (`--inherit-env` opts in), secret-named `--env` values and `--redact-env NAME` values are
+redacted from the output, and `--max-output` caps each stream; see [keeping secrets out](../formats/process.md#keeping-secrets-out).
+
+These commands are the only ones that do more than read and write files.
 
 ## Comparing two sites
 

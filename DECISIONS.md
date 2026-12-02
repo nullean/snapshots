@@ -1143,3 +1143,27 @@ two sites. This change is the rules and what reads them; running the two sites i
   the secret, never the output); on an `@each` request every case resolves its own secrets, so each case reports it with its label, and
   `@continue-on-failure` (#128) continues past it like any unresolved reference. The provider caches its value until it expires, so a
   failing command is run again for the next case only because a failure is not cached.
+
+## Process snapshots (#124)
+
+- **In the core package, not a new one.** `ProcessSnapshot`/`ProcessCommand`/`ProcessResult` are `System.Diagnostics.Process` plus text rendering: no dependency, AOT-safe, so they
+  sit next to `SnapshotFormats.Text` rather than in a package that would carry one type. The `.process` format is text compared line by line; the extension keeps these
+  files apart from `.txt` for `snap` and for readers.
+- **Argument list only.** `ProcessStartInfo.ArgumentList`, never `Arguments`: there is no shell string to quote wrongly. The CLI takes the command after `--`.
+  The CLI's argument parser has no `--`, so `Program.cs` splits the arguments at the first `--` of `process run` and hands the rest over untouched; without `--` the command
+  is positional and cannot carry arguments that start with a dash.
+- **Run and capture only.** Reducing or scrubbing output stays the caller's job (`Render(result, reduce)`, scrubbers). A non-zero exit is part of the snapshot, not a failure: callers pin it
+  (`exit: 1`) or assert on `ExitCode`. The environment is not rendered, the argument list is, so secrets belong in the environment.
+- **A timeout is a result, a cancellation is an exception.** On the timeout the process tree is killed (`Kill(entireProcessTree: true)`) and the snapshot says `status: timed out after Ns`
+  with the output until then; a descendant holding the pipes open is waited for at most 5 seconds. A program that cannot start is `status: could not start` without the
+  OS's message, which differs per platform. The default timeout is 60 seconds.
+- **`snap process run` needs `--snapshot`.** A command has no source file to key by, unlike a journey or `.http` file, so the caller names where it is pinned (a path in a test project;
+  the file need not exist). It follows `snap http run`: received files for `snap review`, never accepts, no run manifest. Not done: running several commands from a file.
+- **Safe by default: no inherited environment, redaction, an output cap.** A pull request could pin `env` into a verified file, or print a secret in a failing diff in a public log, so the
+  defaults are the safe ones rather than a switch to find. The program gets `PATH`, `HOME`, the temp folders, the locale and the Windows system variables plus `Environment`;
+  `InheritEnvironment` (`--inherit-env`) opts in to the rest. Values in `Redact` (`--redact-env NAME` reads the value from this process) and the values of secret-named variables
+  (name contains TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE, CREDENTIAL, APIKEY, PRIVATE_KEY, AUTH, BEARER, COOKIE, SESSION or ends in KEY) that are explicit or inherited become `<redacted>`
+  in `ProcessResult` itself (stdout, stderr, the argument list), not only in `Render`, so a caller that reads `StandardOutput` is covered. Exact-value matching only: encoded or split secrets
+  are not found, and the docs say so. `MaxOutput` defaults to 1,000,000 characters per stream; the stream is drained, not buffered, and when it is cut the last `longest secret - 1` characters are
+  dropped before redaction so a secret straddling the limit leaves no prefix. Not done: an executable allow-list (`--allow-command`), which belongs with the `--allow` scope of #127
+  so there is one model, and bounding the failure message printed in CI.

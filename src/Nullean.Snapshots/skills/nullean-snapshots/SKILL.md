@@ -48,6 +48,17 @@ var result = Snapshot.Match(actual, SnapshotFormats.Text, new SnapshotCallSite(f
 if (!result.Passed) throw new Exception(result.FailureMessage);
 ```
 
+Pin what an external program did (exit code, stdout, stderr; argument list, timeout kills the process tree). You reduce unstable output:
+
+```csharp
+var result = await ProcessSnapshot.RunAsync(new ProcessCommand("openssl", ["s_client", "-tls1_2"]) { Timeout = TimeSpan.FromSeconds(30) });
+result.Render().Should().MatchSnapshot(ProcessSnapshot.Format);   // .verified.process; or `snap process run`
+```
+
+The program does not inherit this process's environment (only `PATH`, `HOME`, temp folders, locale, plus `Environment`; opt in with
+`InheritEnvironment`). Values in `Redact` and secret-named `Environment` variables (token, secret, password, key, auth) become `<redacted>` in the
+command line and both streams, and each stream is capped at `MaxOutput` (1,000,000 characters). Pass secrets through `Environment`, never arguments you do not redact.
+
 Accept, after reading the received file:
 
 ```sh
