@@ -51,6 +51,7 @@ public static class HttpFileRunner
 
 		var exchanges = new List<HttpFileExchange>();
 		var failures = new List<HttpFileRunFailure>();
+		var knownFaults = new List<HttpFileKnownFault>();
 		try
 		{
 			foreach (var request in file.Requests)
@@ -73,9 +74,18 @@ public static class HttpFileRunner
 				foreach (var @case in cases)
 				{
 					resolver.Case = @case.Variables;
-					var failure = await RunCaseAsync(file, request, @case, client, cookies, resolver, options, exchanges, cancellationToken).ConfigureAwait(
-						false
-					);
+					var failure = await RunCaseAsync(
+						file,
+						request,
+						@case,
+						client,
+						cookies,
+						resolver,
+						options,
+						exchanges,
+						knownFaults,
+						cancellationToken
+					).ConfigureAwait(false);
 					if (failure is null)
 						continue;
 					// Every case of an @each request reports its own failure; @continue-on-failure goes on with the next case.
@@ -96,7 +106,7 @@ public static class HttpFileRunner
 			if (ownsClient)
 				client.Dispose();
 		}
-		return new HttpFileRunResult(file, exchanges, failures, [.. resolver.Sensitive]);
+		return new HttpFileRunResult(file, exchanges, failures, [.. resolver.Sensitive]) { KnownFaults = knownFaults };
 	}
 
 	private static async Task<HttpFileRunFailure?> RunCaseAsync(
@@ -108,6 +118,7 @@ public static class HttpFileRunner
 		Resolver resolver,
 		HttpFileRunOptions options,
 		List<HttpFileExchange> exchanges,
+		List<HttpFileKnownFault> knownFaults,
 		CancellationToken cancellationToken
 	)
 	{
@@ -119,7 +130,7 @@ public static class HttpFileRunner
 			var exchange = await SendAsync(request, label, client, cookies, resolver, options, cancellationToken).ConfigureAwait(false);
 			exchanges.Add(exchange);
 			resolver.Completed(exchange);
-			return Unmet(file, request, exchange, resolver, options);
+			return Unmet(file, request, exchange, resolver, options, knownFaults);
 		}
 		catch (ResolveException e)
 		{
@@ -135,6 +146,11 @@ public static class HttpFileRunner
 				? $"the @timeout of {t.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}s"
 				: "HttpClient.Timeout";
 			return Fail(file, request, request.Line, $"timed out ({limit})", e, resolver, label);
+		}
+		catch (HttpRequestException e) when (request.Directives.Expectations.Any(x => x.IsTransportRefused) && HttpTransportExpectation.IsRefusal(e))
+		{
+			// The expectation holds: nothing answered. There is no exchange to record.
+			return request.Directives.KnownFault is { } marker ? WrongMarker(file, request, marker, resolver, label) : null;
 		}
 		catch (HttpRequestException e)
 		{
@@ -152,18 +168,59 @@ public static class HttpFileRunner
 			? null
 			: $"not sent: a read-only run sends only GET, HEAD and OPTIONS requests, and this is {request.Method}. Put '# @readonly' before the request if it only reads";
 
-	/// <summary>The first <c>@expect</c> of <paramref name="request"/> that the response does not meet, else what the oracle objects to, as a failure.</summary>
-	private static HttpFileRunFailure? Unmet(HttpFile file, HttpFileRequest request, HttpFileExchange exchange, Resolver resolver, HttpFileRunOptions options)
+	/// <summary>
+	/// The first <c>@expect</c> of <paramref name="request"/> that the response does not meet, else what the oracle objects to, as a failure.
+	/// On a <c>@known-fault</c> request the unmet expectations are the fault and are recorded, not failed.
+	/// </summary>
+	private static HttpFileRunFailure? Unmet(
+		HttpFile file,
+		HttpFileRequest request,
+		HttpFileExchange exchange,
+		Resolver resolver,
+		HttpFileRunOptions options,
+		List<HttpFileKnownFault> knownFaults
+	)
 	{
-		foreach (var expectation in request.Directives.Expectations)
+		if (request.Directives.KnownFault is not { } marker)
 		{
-			if (expectation.Check(exchange.Response) is { } problem)
-				return Fail(file, request, expectation.Line, problem, null, resolver, exchange.Case);
+			foreach (var expectation in request.Directives.Expectations)
+			{
+				if (expectation.Check(exchange.Response) is { } problem)
+					return Fail(file, request, expectation.Line, problem, null, resolver, exchange.Case);
+			}
+		}
+		else
+		{
+			// A known fault: every expectation is checked, and the ones that do not hold are the fault, reported and not fatal.
+			var unmet = request.Directives.Expectations.Select(e => (e.Line, Problem: e.Check(exchange.Response))).Where(x => x.Problem is not null).ToList();
+			if (unmet.Count == 0)
+				return WrongMarker(file, request, marker, resolver, exchange.Case);
+			var sorted = HttpFileRunResult.SortForRedaction(resolver.Sensitive);
+			knownFaults.Add(
+				new HttpFileKnownFault(
+					request,
+					marker.Line,
+					marker.Reference,
+					[.. unmet.Select(x => HttpFileRunResult.Redact(x.Problem!, sorted))],
+					exchange.Case
+				)
+			);
 		}
 		if (options.Oracle?.Invoke(exchange) is { } objection)
 			return Fail(file, request, request.Line, $"oracle: {objection}", null, resolver, exchange.Case);
 		return null;
 	}
+
+	private static HttpFileRunFailure WrongMarker(HttpFile file, HttpFileRequest request, HttpKnownFault marker, Resolver resolver, string? @case) =>
+		Fail(
+			file,
+			request,
+			marker.Line,
+			$"@known-fault {marker.Reference} is now wrong: every @expect of this request holds. Remove the marker",
+			null,
+			resolver,
+			@case
+		);
 
 	private static HttpFileRunFailure Fail(
 		HttpFile file,

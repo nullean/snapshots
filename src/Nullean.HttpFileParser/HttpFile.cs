@@ -86,7 +86,7 @@ public sealed class HttpFileVariable
 /// <summary>Per-request settings from comment lines before the request: <c>@no-redirect</c>, <c>@no-cookie-jar</c>, <c>@timeout</c>, <c>@readonly</c>, <c>@expect</c>, <c>@each</c> and <c>@continue-on-failure</c>.</summary>
 public sealed class HttpFileDirectives
 {
-	internal static HttpFileDirectives None { get; } = new(false, false, null, false, [], [], false);
+	internal static HttpFileDirectives None { get; } = new(false, false, null, false, [], [], false, null);
 
 	internal HttpFileDirectives(
 		bool noRedirect,
@@ -95,7 +95,8 @@ public sealed class HttpFileDirectives
 		bool readOnly,
 		IReadOnlyList<HttpExpectation> expectations,
 		IReadOnlyList<HttpFileEach> each,
-		bool continueOnFailure
+		bool continueOnFailure,
+		HttpKnownFault? knownFault
 	)
 	{
 		ContinueOnFailure = continueOnFailure;
@@ -105,6 +106,7 @@ public sealed class HttpFileDirectives
 		ReadOnly = readOnly;
 		Expectations = expectations;
 		Each = each;
+		KnownFault = knownFault;
 	}
 
 	/// <summary>
@@ -133,6 +135,13 @@ public sealed class HttpFileDirectives
 	/// </summary>
 	public bool ContinueOnFailure { get; }
 
+	/// <summary>
+	/// <c>@known-fault https://github.com/org/repo/issues/12</c>: the request documents a fault that is filed and not fixed.
+	/// The runner still sends it and reports it, but an <c>@expect</c> that does not hold does not stop the run; once every
+	/// <c>@expect</c> holds the marker is wrong and the run stops there. <see langword="null"/> without the directive.
+	/// </summary>
+	public HttpKnownFault? KnownFault { get; }
+
 	/// <summary><c>@no-redirect</c>: a 3xx response is the result; the runner does not follow it.</summary>
 	public bool NoRedirect { get; }
 
@@ -142,6 +151,11 @@ public sealed class HttpFileDirectives
 	/// <summary><c>@timeout 30</c> (seconds, or with a unit: <c>ms</c>, <c>s</c>, <c>m</c>): how long the request, redirects included, may take.</summary>
 	public TimeSpan? Timeout { get; }
 }
+
+/// <summary>The <c>@known-fault</c> of a request.</summary>
+/// <param name="Line">The 1-based line of the directive.</param>
+/// <param name="Reference">What the directive says, typically a link to the issue.</param>
+public sealed record HttpKnownFault(int Line, string Reference);
 
 /// <summary>A request header as written: <c>Name: value</c>.</summary>
 public sealed class HttpFileHeader

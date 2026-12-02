@@ -71,6 +71,23 @@ public class HttpCliTests
 	}
 
 	[Test]
+	public async Task AKnownFaultIsPrintedAndDoesNotFailTheRun()
+	{
+		var run = new Run
+		{
+			Transcript =
+				file => new HttpTranscript(file, Good, null)
+				{
+					KnownFaults = ["GET {{host}}/a @known-fault #12: @expect status 200 failed: the response was 500"]
+				},
+		};
+
+		(await run.Invoke(["http/shop.http"], transcript: "off")).Should().Be(0);
+
+		run.Output.Should().Contain("known fault   GET {{host}}/a @known-fault #12: @expect status 200 failed: the response was 500\n").And.Contain("ok   ");
+	}
+
+	[Test]
 	public void WithTheTranscriptOffNoVerifiedFileIsNeeded()
 	{
 		var run = new Run();

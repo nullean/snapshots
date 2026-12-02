@@ -57,7 +57,7 @@ public class ExpectTests
 
 	[Test]
 	[Arguments("# @expect\nGET https://example.com", "api.http:1: '@expect ' needs a kind: '@expect status 200', '@expect header content-type ~ json' or '@expect json $.id equals 1'")]
-	[Arguments("# @expect body ok\nGET https://example.com", "api.http:1: '@expect body ok' needs a kind: '@expect status 200', '@expect header content-type ~ json' or '@expect json $.id equals 1'")]
+	[Arguments("# @expect cookie ok\nGET https://example.com", "api.http:1: '@expect cookie ok' needs a kind: '@expect status 200', '@expect header content-type ~ json' or '@expect json $.id equals 1'")]
 	[Arguments("# @expect status 99\nGET https://example.com", "api.http:1: '@expect status 99' needs a status code or a class: '@expect status 200' or '@expect status 2xx'")]
 	[Arguments("# @expect status 6xx\nGET https://example.com", "api.http:1: '@expect status 6xx' needs a status code or a class: '@expect status 200' or '@expect status 2xx'")]
 	[Arguments("# @expect header content-type json\nGET https://example.com", "api.http:1: '@expect header content-type json' needs a header name, '~' and the text it contains: '@expect header content-type ~ json'")]

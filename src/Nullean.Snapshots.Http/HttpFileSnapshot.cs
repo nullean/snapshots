@@ -127,6 +127,12 @@ public sealed record HttpFileFailure(int Line, string Request, string Message)
 /// <param name="Failure">The request the run stopped at, if it did not finish.</param>
 public sealed record HttpTranscript(string File, string Text, HttpFileFailure? Failure)
 {
+	/// <summary>
+	/// The requests marked <c>@known-fault</c> whose <c>@expect</c> lines did not hold, one line each (<c>{request} @known-fault
+	/// {issue}: {what did not hold}</c>). They do not fail the run: show them wherever the run is reported.
+	/// </summary>
+	public IReadOnlyList<string> KnownFaults { get; init; } = [];
+
 	/// <summary>Whether the transcript is compared; <see cref="TranscriptMode.Off"/> checks only that no request failed.</summary>
 	public TranscriptMode Mode { get; init; } = TranscriptMode.Compare;
 
@@ -315,6 +321,12 @@ public static partial class HttpFileSnapshot
 			// The text is already the shape, so it is compared like any other.
 			Mode = options.Transcript == TranscriptMode.Shape ? TranscriptMode.Compare : options.Transcript,
 			Variant = options.Variant,
+			KnownFaults =
+			[
+				.. result.KnownFaults.Select(
+					k => $"{HttpTranscript.Heading(k.Request, k.Case)} @known-fault {result.Redact(k.Reference)}: {string.Join("; ", k.Problems)}"
+				)
+			],
 		};
 	}
 

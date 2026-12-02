@@ -87,6 +87,7 @@ namespace Nullean.HttpFileParser
     bool ContinueOnFailure { get; }
     IReadOnlyList<HttpFileEach> Each { get; }
     IReadOnlyList<HttpExpectation> Expectations { get; }
+    HttpKnownFault? KnownFault { get; }
     bool NoCookieJar { get; }
     bool NoRedirect { get; }
     bool ReadOnly { get; }
@@ -117,6 +118,14 @@ namespace Nullean.HttpFileParser
     int Line { get; }
     string Name { get; }
     string Value { get; }
+    override string ToString()
+
+  sealed class HttpFileKnownFault
+    string? Case { get; }
+    int Line { get; }
+    IReadOnlyList<string> Problems { get; }
+    string Reference { get; }
+    HttpFileRequest Request { get; }
     override string ToString()
 
   sealed record HttpFileMetadata : IEquatable<HttpFileMetadata>
@@ -224,6 +233,7 @@ namespace Nullean.HttpFileParser
     HttpFileRunFailure? Failure { get; }
     IReadOnlyList<HttpFileRunFailure> Failures { get; }
     HttpFile File { get; }
+    IReadOnlyList<HttpFileKnownFault> KnownFaults { get; }
     IReadOnlyList<HttpSensitiveValue> SensitiveValues { get; }
     bool Succeeded { get; }
     HttpFileExchange Redact(HttpFileExchange exchange)
@@ -258,6 +268,19 @@ namespace Nullean.HttpFileParser
     override string ToString()
     static bool operator ==(HttpHeaderField left, HttpHeaderField right)
     static bool operator !=(HttpHeaderField left, HttpHeaderField right)
+
+  sealed record HttpKnownFault : IEquatable<HttpKnownFault>
+    HttpKnownFault(int Line, string Reference)
+    int Line { get; init; }
+    string Reference { get; init; }
+    HttpKnownFault <Clone>$()
+    void Deconstruct(out int Line, out string Reference)
+    bool Equals(HttpKnownFault? other)
+    override bool Equals(object? obj)
+    override int GetHashCode()
+    override string ToString()
+    static bool operator ==(HttpKnownFault? left, HttpKnownFault? right)
+    static bool operator !=(HttpKnownFault? left, HttpKnownFault? right)
 
   readonly struct HttpRedirect : IEquatable<HttpRedirect>
     HttpRedirect(int StatusCode, Uri Location)

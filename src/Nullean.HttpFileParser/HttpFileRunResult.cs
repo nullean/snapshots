@@ -207,6 +207,37 @@ public sealed class HttpSensitiveValue
 	public override string ToString() => Reference;
 }
 
+/// <summary>A request marked <c>@known-fault</c> whose <c>@expect</c> lines did not hold, as the marker says they would not.</summary>
+public sealed class HttpFileKnownFault
+{
+	internal HttpFileKnownFault(HttpFileRequest request, int line, string reference, IReadOnlyList<string> problems, string? @case = null)
+	{
+		Case = @case;
+		Request = request;
+		Line = line;
+		Reference = reference;
+		Problems = problems;
+	}
+
+	/// <summary>The request.</summary>
+	public HttpFileRequest Request { get; }
+
+	/// <summary>The label of the <c>@each</c> case that showed the fault; <see langword="null"/> when the request has none.</summary>
+	public string? Case { get; }
+
+	/// <summary>The 1-based line of the <c>@known-fault</c> directive.</summary>
+	public int Line { get; }
+
+	/// <summary>What the directive says, typically a link to the issue.</summary>
+	public string Reference { get; }
+
+	/// <summary>Each <c>@expect</c> that did not hold and why, redacted.</summary>
+	public IReadOnlyList<string> Problems { get; }
+
+	/// <summary>The fault as <c>@known-fault reference: first problem</c>.</summary>
+	public override string ToString() => $"@known-fault {Reference}: {string.Join("; ", Problems)}";
+}
+
 /// <summary>What a run of a <c>.http</c> file did: the exchanges in order, and the failure that stopped it if any.</summary>
 public sealed class HttpFileRunResult
 {
@@ -241,6 +272,9 @@ public sealed class HttpFileRunResult
 	/// run, unless it was continued past too.
 	/// </summary>
 	public IReadOnlyList<HttpFileRunFailure> Failures { get; }
+
+	/// <summary>The requests marked <c>@known-fault</c> whose expectations did not hold. They are reported and do not stop the run.</summary>
+	public IReadOnlyList<HttpFileKnownFault> KnownFaults { get; internal init; } = [];
 
 	/// <summary>Whether every request ran and met its expectations. An error status (404, 500) is still a response, not a failure.</summary>
 	public bool Succeeded => Failure is null;

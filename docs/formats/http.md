@@ -160,6 +160,13 @@ Content-Type: application/json
 | `@expect json $.user.name equals ada` | the JSONPath selects values and every one equals the text |
 | `@expect json $.user.roles[*] contains admin` | one selected value contains the text; an array contains an element equal to it |
 
+| `@expect status not 5xx` | the status code is not that code or class |
+| `@expect header server not ~ nginx` | no value of the header contains the text (a missing header holds) |
+| `@expect json $.error.stack not contains "at System."` | no selected value contains the text; `not equals` and `not matches` likewise. A path that selects nothing holds |
+| `@expect json $.items[*].host matches "^api\."` | one selected value matches the regular expression |
+| `@expect body not contains "Exception"` | the body, as text, does not contain it; `body contains`, `body matches` and `body not matches` likewise |
+| `@expect transport refused` | the connection is refused or reset, or the TLS handshake fails; any response fails it |
+
 A value is the rest of the line, or a JSON string (`"two words"`) when it has leading spaces or quotes. A JSONPath may
 use `[*]` and `.*` to select every element or property value. A failure names the request, the directive's line and what
 the response had; the response itself stays in the transcript:
@@ -168,6 +175,31 @@ the response had; the response itself stays in the transcript:
 Request stopped at http/tools.http:2: POST {{host}}/docs/_mcp
 @expect json $.result.tools[*].name contains "search_docs" failed: $.result.tools[*].name selected "ask_docs", "find_docs"
 ```
+
+`transport refused` stands alone on its request, and a refused request has no response, so it has no section in the
+transcript. Plaintext HTTP on a TLS-only port, or a TLS version the server must not speak, are what it is for. A name that
+does not resolve and a timeout are not refusals: they still fail the run.
+
+### Known faults
+
+`# @known-fault` marks a request whose `@expect` is true of the service but does not hold yet, because of a fault that is
+filed and not fixed:
+
+```text
+# @known-fault https://github.com/org/repo/issues/12
+# @expect body not contains "at System."
+GET {{host}}/api/orders/oops
+```
+
+The request is sent and its response is in the transcript like any other. While an `@expect` of it does not hold, the run
+goes on and the fault is reported (`HttpTranscript.KnownFaults`, a `known fault` line in `snap http run`). When every
+`@expect` holds, the run fails at the marker with `@known-fault <issue> is now wrong: every @expect of this request
+holds. Remove the marker`, so a fix ships as a red run and not as a marker that stays for ever. The marker needs the issue
+as text and at least one `@expect`.
+
+On an `@each` request the marker applies to every case, and each case is judged on its own: a case that misses its `@expect`
+is a known fault labelled with the case (`[tool=a]`), and a case whose `@expect` lines all hold fails the run with the
+marker named wrong for that case. Split a matrix whose cases are not all faulty into two requests.
 
 ## Generated cases
 

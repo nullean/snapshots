@@ -53,6 +53,9 @@ var options = new HttpFileRunOptions
 ## Gotchas
 
 - `# @continue-on-failure` keeps the run going after that request fails; `Failures` holds every failure in file order, `Failure` is the first, `Succeeded` is false if any.
+- Negative checks: `# @expect body not contains "at System."`, `json $.error not matches "internal"`, `header server not ~ nginx`, `status not 5xx`. `not` holds on a path that selects nothing; `matches` is a regular expression.
+- `# @expect transport refused` (alone on the request) holds when the connection is refused or reset or the TLS handshake fails; any response, a 4xx included, fails it, and an unresolvable host or a timeout is a failure of the run, not a refusal. A refused request has no entry in `Exchanges`.
+- `# @known-fault <issue link>` (needs an `@expect`): the unmet expectations land in `result.KnownFaults` and the run continues; when they all hold the run fails with `... is now wrong ... Remove the marker`.
 - `Succeeded` only means every request ran. A 404 or 500 is a response. Add `# @expect status 2xx` to fail on it.
 - `HttpFile.Parse(text)` defaults the path to `request.http`, so body files and `http-client.env.json` resolve
   from the working folder. Pass the real path.

@@ -106,6 +106,7 @@ namespace Nullean.Snapshots.Http
     HttpFileFailure? Failure { get; init; }
     IReadOnlyList<HttpFileFailure> Failures { get; init; }
     string File { get; init; }
+    IReadOnlyList<string> KnownFaults { get; init; }
     TranscriptMode Mode { get; init; }
     string Text { get; init; }
     string? Variant { get; init; }

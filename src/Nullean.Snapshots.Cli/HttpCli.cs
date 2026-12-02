@@ -120,6 +120,8 @@ internal sealed class HttpCli(
 				? new SnapshotResult(true, null, string.Empty, string.Empty, string.Empty)
 				: engine.MatchFile(recorded.Text, HttpFileSnapshot.Format, file, null, null, variant);
 			var result = HttpFileSnapshot.WithFailure(recorded, compared);
+			foreach (var fault in recorded.KnownFaults)
+				output.WriteLine($"known fault   {fault}");
 			if (result.Passed)
 				output.WriteLine(
 					mode == TranscriptMode.Off

@@ -625,6 +625,34 @@ image or a transcript is not something to read in a source file.
   each author remembering to mark writes, so everything that is not GET, HEAD or OPTIONS is refused before anything is
   sent. A JSON-RPC call over POST that only reads (MCP `tools/list`) says so on the request, where a reader sees it.
 
+- **Negation is a prefix of the operator, `matches` is a regular expression.** `not` goes before `equals`, `contains`,
+  `matches`, `~` and a status (`json $.a not contains x`), so the positive grammar and its messages stay as they were. A
+  negative holds when nothing is there to have it: a JSONPath that selects nothing, a header that is absent. A leak check
+  must not fail because the field it guards is not in the response. A positive `json` still fails on no selection.
+  Regular expressions are .NET's, culture invariant, with a two second timeout; a timeout counts as no match.
+  `body` is new for what no path reaches (a stack trace in an HTML error page).
+- **`@known-fault` is a marker on the request, not a kind of expectation.** It keeps the request run and in the
+  transcript, so a fault documented this way is still compared like any other response. Unmet expectations are reported on
+  `HttpFileRunResult.KnownFaults` and `HttpTranscript.KnownFaults` and never fail the run; the test framework has no
+  third outcome, so showing them is up to the caller (`snap http run` prints `known fault` lines). When every `@expect`
+  holds, the run fails at the marker: the fix has shipped, and a marker that stays would hide the next regression of the
+  same request. It needs an issue text and an `@expect`, since a marker with nothing to miss could never be wrong. It
+  says nothing about the transcript: a fixed server also changes the response, so the verified file still needs its own
+  update.
+- **`@known-fault` on an `@each` request is judged per case.** Each case is its own check: a case that misses its `@expect` is a
+  known fault with the case's label (`HttpFileKnownFault.Case`), and a case that meets every `@expect` fails the run with the marker
+  named wrong for that case. The alternative, a marker that is wrong only when every case holds, would let a fixed case hide
+  behind faulty ones and needs the run to defer the verdict until the last case; a matrix with mixed cases is split into requests.
+  The oracle still runs on a known-fault exchange, after the expectations. `@continue-on-failure` applies to the wrong-marker
+  failure like any other failure.
+- **`@expect transport refused` is satisfied by `ConnectionError`, `SecureConnectionError` and `ResponseEnded`.** A
+  refused or reset connection, a failed TLS handshake and a server that closes the connection without answering (what
+  plaintext on a TLS port often looks like). A name that does not resolve and a timeout are not: a typo in the host must
+  not pass as a security check. It stands alone on its request (a parse error otherwise) and the request has no exchange,
+  so it has no transcript section and a later `{{name.response...}}` reference to it cannot resolve. The alternative pass
+  from the issue, a redirect to a matching target, is not built: it is `@no-redirect` with `@expect status 3xx` and a
+  `header location ~`.
+
 ## Journeys that apply to some sites
 
 - **The library reports, the test skips.** `JourneyTest.Unmet` and `SkipReason` return a reason; the core package has no
