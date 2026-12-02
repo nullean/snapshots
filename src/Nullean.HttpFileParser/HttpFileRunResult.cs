@@ -116,8 +116,15 @@ public sealed class HttpFileResponse
 /// <summary>One request of the file and what came back.</summary>
 public sealed class HttpFileExchange
 {
-	internal HttpFileExchange(HttpFileRequest request, HttpFileSentRequest sent, HttpFileResponse response, IReadOnlyList<HttpRedirect> redirects)
+	internal HttpFileExchange(
+		HttpFileRequest request,
+		HttpFileSentRequest sent,
+		HttpFileResponse response,
+		IReadOnlyList<HttpRedirect> redirects,
+		string? @case = null
+	)
 	{
+		Case = @case;
 		Request = request;
 		Sent = sent;
 		Response = response;
@@ -126,6 +133,12 @@ public sealed class HttpFileExchange
 
 	/// <summary>The request as written in the file.</summary>
 	public HttpFileRequest Request { get; }
+
+	/// <summary>
+	/// The label of the <c>@each</c> case this exchange is of (<c>kind=a, mode=b</c>); <see langword="null"/> for a request with
+	/// no <c>@each</c>. Stable for the same data, so it names the case in the transcript.
+	/// </summary>
+	public string? Case { get; }
 
 	/// <summary>The request as sent, references resolved. With redirects, the first request.</summary>
 	public HttpFileSentRequest Sent { get; }
@@ -137,14 +150,15 @@ public sealed class HttpFileExchange
 	public IReadOnlyList<HttpRedirect> Redirects { get; }
 
 	/// <inheritdoc />
-	public override string ToString() => $"{Request.RequestLine} -> {Response}";
+	public override string ToString() => $"{Request.RequestLine}{(Case is null ? "" : $" [{Case}]")} -> {Response}";
 }
 
 /// <summary>Why a run stopped: a request could not be resolved, sent or read.</summary>
 public sealed class HttpFileRunFailure
 {
-	internal HttpFileRunFailure(string path, HttpFileRequest request, int line, string message, Exception? exception)
+	internal HttpFileRunFailure(string path, HttpFileRequest request, int line, string message, Exception? exception, string? @case = null)
 	{
+		Case = @case;
 		Path = path;
 		Request = request;
 		Line = line;
@@ -157,6 +171,9 @@ public sealed class HttpFileRunFailure
 
 	/// <summary>The request that failed.</summary>
 	public HttpFileRequest Request { get; }
+
+	/// <summary>The label of the <c>@each</c> case that failed; <see langword="null"/> when the request has none.</summary>
+	public string? Case { get; }
 
 	/// <summary>The 1-based line of the problem: the reference that could not be resolved, else the request line.</summary>
 	public int Line { get; }
@@ -260,7 +277,7 @@ public sealed class HttpFileRunResult
 			response.ContentEncoding
 		);
 		var redirects = exchange.Redirects.Select(r => r with { Location = RedactUri(r.Location) }).ToList();
-		return new HttpFileExchange(exchange.Request, redactedSent, redactedResponse, redirects);
+		return new HttpFileExchange(exchange.Request, redactedSent, redactedResponse, redirects, exchange.Case);
 	}
 
 	private Uri RedactUri(Uri uri)

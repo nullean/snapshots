@@ -75,6 +75,7 @@ internal sealed class HttpFileParser
 		TimeSpan? timeout = null;
 		var readOnly = false;
 		List<HttpExpectation> expectations = [];
+		List<HttpFileEach> each = [];
 		var hasDirective = false;
 		var k = start;
 		for (; k < end; k++)
@@ -156,6 +157,13 @@ internal sealed class HttpFileParser
 						else
 							Error(k, problem);
 						break;
+					case "each":
+						hasDirective = true;
+						if (HttpFileEach.TryParse(argument, k + 1, _directory, out var eachProblem) is { } parsedEach)
+							each.Add(parsedEach);
+						else
+							Error(k, eachProblem);
+						break;
 					case "prompt":
 						Error(
 							k,
@@ -190,7 +198,7 @@ internal sealed class HttpFileParser
 			return;
 		}
 
-		ParseRequest(k, end, name ?? separatorName, new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations));
+		ParseRequest(k, end, name ?? separatorName, new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations, each));
 	}
 
 	private int SkipScript(int k, int end)

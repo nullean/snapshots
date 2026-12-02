@@ -37,6 +37,18 @@ if (HttpFileSnapshot.SkipReason("http/orders.http", live) is null)
 	transcript = await HttpFileSnapshot.RunAsync("http/orders.http", live);
 ```
 
+Many requests from one template, and a property instead of a pinned response (`# @each` is in the `.http` file, see the docs):
+
+```csharp
+// http/fuzz.http: "# @each limit in 0, 1, -1" before a request that uses {{limit}}
+var fuzz = new HttpFileSnapshotOptions
+{
+	Transcript = TranscriptMode.Off,
+	Oracle = exchange => exchange.Response.StatusCode >= 500 ? "a server error" : null,
+};
+var transcript = await HttpFileSnapshot.RunAsync("http/fuzz.http", fuzz);
+```
+
 ## Gotchas
 
 - A relative `.http` path is relative to the test project, not the working folder.
@@ -48,6 +60,9 @@ if (HttpFileSnapshot.SkipReason("http/orders.http", live) is null)
 - `TranscriptMode.Off` compares nothing and needs no verified file, but failed requests and `# @expect` still fail.
 - Only `content-type` and `location` are written by default. `authorization`, `cookie`, `set-cookie` and
   `proxy-authorization` are never written, even when listed in `Headers`.
+- `# @each name in a, b` (or `# @each a, b in file ./cases.json`, a JSON array) runs a request once per case; each case is
+  a section headed `request [name=value]`, and a case variable beats `Variables`. `Oracle` runs after every response,
+  `@expect` first, and a reason stops the run at that case. A case that fails stops the run, as any request does.
 - Headings show the request as written, variables unresolved, so a host change does not change the file.
 - Your own `Client` should use `AllowAutoRedirect = false`; the runner follows redirects itself.
 

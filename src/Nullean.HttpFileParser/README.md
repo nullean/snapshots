@@ -81,6 +81,10 @@ their line and request line.
 - `# @no-redirect`, `# @no-cookie-jar`, `# @timeout 30`.
 - `# @readonly` (a request that only reads, though it is not a GET; sent by a run with `HttpFileRunOptions.ReadOnly`, which refuses every other write) and `# @expect` checks after the response: `status 200` or `2xx`, `header content-type ~ json`, `json $.a[*].b equals|contains value`. The run stops at the first that does not hold.
 
+- `# @each name in "a", "b"` and `# @each a, b in file ./cases.json` (a JSON array of objects or arrays): our extension, which
+  runs the request once per value, binding the names as variables (several lines make a matrix). `HttpFileExchange.Case`
+  labels each one (`name=a`), and `HttpFileRunOptions.Oracle` is a property run over every response.
+
 Refused with a reason: JetBrains scripts (`> {% %}`, `< {% %}`, `> handler.js`), response redirection (`>> file`),
 `@prompt`, `$aadToken`, GraphQL requests, cURL commands and XPath.
 

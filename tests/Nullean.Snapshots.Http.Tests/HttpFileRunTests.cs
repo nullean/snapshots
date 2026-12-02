@@ -371,6 +371,45 @@ public class HttpFileRunTests
 	}
 
 	[Test]
+	public async Task EachCasesAreSectionsHeadedByTheRequestAndTheirLabel()
+	{
+		var file = Files(("cases.http", "# @each user in ada, grace\nGET {{host}}/api/whoami?user={{user}}\n"));
+
+		var transcript = await HttpFileSnapshot.RunAsync(file, new HttpFileSnapshotOptions { Variables = Host() });
+
+		transcript.Failure.Should().BeNull();
+		HttpTranscript.Parse(transcript.Text).Items.Should().HaveCount(2);
+		transcript
+			.Text
+			.Split('\n')
+			.Where(l => l.StartsWith("## ", StringComparison.Ordinal))
+			.Select(l => l[3..])
+			.Should()
+			.Equal("GET {{host}}/api/whoami?user={{user}} [user=ada]", "GET {{host}}/api/whoami?user={{user}} [user=grace]");
+		transcript.Text.Should().Contain("\"user\": \"ada\"").And.Contain("\"user\": \"grace\"");
+	}
+
+	[Test]
+	[Arguments(TranscriptMode.Compare)]
+	[Arguments(TranscriptMode.Off)]
+	public async Task TheOracleFailsTheRunAtTheCaseThatBreaksIt(TranscriptMode mode)
+	{
+		var file = Files(("cases.http", "# @each user in ada, grace, linus\nGET {{host}}/api/whoami?user={{user}}\n"));
+
+		var transcript = await HttpFileSnapshot.RunAsync(
+			file,
+			new HttpFileSnapshotOptions { Variables = Host(), Transcript = mode, Oracle = e => e.Case == "user=grace" ? "a user must be ada" : null, }
+		);
+
+		transcript.Failure.Should().NotBeNull();
+		transcript.Failure.Request.Should().Be("GET {{host}}/api/whoami?user={{user}} [user=grace]");
+		transcript.Failure.Message.Should().Be("oracle: a user must be ada");
+		var result = HttpFileSnapshot.WithFailure(transcript, new SnapshotResult(true, null, string.Empty, string.Empty, string.Empty));
+		result.Passed.Should().BeFalse();
+		result.FailureMessage.Should().Contain("[user=grace]\noracle: a user must be ada");
+	}
+
+	[Test]
 	public async Task StatusCodesAreRecordedNotFailures()
 	{
 		var transcript = await HttpFileSnapshot.RunAsync(Files(("e.http", "GET {{host}}/api/orders\n")), new HttpFileSnapshotOptions { Variables = Host() });
