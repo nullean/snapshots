@@ -88,6 +88,10 @@ if (load.Shed.Count > 0 || load.Latency.P99 > TimeSpan.FromMilliseconds(500) || 
   `@expect` first, and a reason stops the run at that case. A case that fails stops the run, as any request does.
 - Headings show the request as written, variables unresolved, so a host change does not change the file.
 - Your own `Client` should use `AllowAutoRedirect = false`; the runner follows redirects itself.
+- A tool that cannot send credentials: `using var proxy = AuthProxy.StartBearer(upstream, () => provider.GetValue());`
+  and point it at `proxy.Url`. `AuthProxy.Start` sets any headers. Header names match case-insensitively and
+  `Host`, `Accept-Encoding`, `Content-Length`, `Content-Encoding` and `Transfer-Encoding` are not forwarded; bodies are
+  buffered, so it is not for streaming.
 
 - A load result (`HttpLoad`) is not a snapshot: timings are unstable. Assert thresholds on `Shed`, `Latency` and
   `Failures`, or keep `Render()` as a report. Each arrival runs a whole file; the shared client keeps no cookies.

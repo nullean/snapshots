@@ -96,7 +96,7 @@ internal sealed class Resolver
 			return plain;
 		}
 		var secretName = value.SecretName ?? value.Name;
-		var secret = _options.Secrets?.Invoke(secretName);
+		var secret = CallSecrets(secretName, line);
 		if (secret is null && value.Provider == "AspnetUserSecrets")
 			secret = FromUserSecrets(secretName, line);
 		if (secret is null)
@@ -111,6 +111,18 @@ internal sealed class Resolver
 		}
 		Record(secret, reference, line);
 		return secret;
+	}
+
+	private string? CallSecrets(string name, int line)
+	{
+		try
+		{
+			return _options.Secrets?.Invoke(name);
+		}
+		catch (SecretProviderException e)
+		{
+			throw new ResolveException(line, $"secret '{name}': {e.Message}");
+		}
 	}
 
 	private string? FromUserSecrets(string name, int line)
@@ -256,7 +268,7 @@ internal sealed class Resolver
 				}
 			case DynamicKind.Secret:
 				{
-					var value = (_options.Secrets?.Invoke(d.Argument)) ??
+					var value = CallSecrets(d.Argument, d.Line) ??
 						throw new ResolveException(d.Line, $"'{d.Reference}' has no value: HttpFileRunOptions.Secrets did not answer '{d.Argument}'");
 					Record(value, d.Reference, d.Line);
 					return value;
