@@ -74,6 +74,7 @@ internal sealed class HttpFileParser
 		var noCookieJar = false;
 		TimeSpan? timeout = null;
 		var readOnly = false;
+		var continueOnFailure = false;
 		List<HttpExpectation> expectations = [];
 		List<HttpFileEach> each = [];
 		var hasDirective = false;
@@ -150,6 +151,10 @@ internal sealed class HttpFileParser
 						readOnly = true;
 						hasDirective = true;
 						break;
+					case "continue-on-failure":
+						continueOnFailure = true;
+						hasDirective = true;
+						break;
 					case "expect":
 						hasDirective = true;
 						if (HttpExpectation.TryParse(argument, k + 1, out var expectation, out var problem))
@@ -198,7 +203,7 @@ internal sealed class HttpFileParser
 			return;
 		}
 
-		ParseRequest(k, end, name ?? separatorName, new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations, each));
+		ParseRequest(k, end, name ?? separatorName, new HttpFileDirectives(noRedirect, noCookieJar, timeout, readOnly, expectations, each, continueOnFailure));
 	}
 
 	private int SkipScript(int k, int end)

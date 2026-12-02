@@ -212,4 +212,69 @@ public class ExpectTests
 		normal.Failure.Should().BeNull();
 		normal.Exchanges.Should().ContainSingle();
 	}
+
+	[Test]
+	public void ContinueOnFailureIsParsedPerRequestAndOffByDefault()
+	{
+		var file = HttpFile.Parse("# @continue-on-failure\n# @expect status 200\nGET https://example.com/a\n\n###\nGET https://example.com/b");
+
+		file.Requests[0].Directives.ContinueOnFailure.Should().BeTrue();
+		file.Requests[1].Directives.ContinueOnFailure.Should().BeFalse();
+	}
+
+	[Test]
+	public async Task ARequestThatContinuesOnFailureReportsItsFailureAndTheNextRequestStillRuns()
+	{
+		await using var server = new TestServer();
+		var file = Write(
+			"""
+			# @continue-on-failure
+			# @expect status 200
+			GET {{host}}/secure
+
+			###
+			# @continue-on-failure
+			# @expect status 200
+			GET {{host}}/target
+
+			###
+			# @expect status 200
+			GET {{host}}/secure
+
+			###
+			GET {{host}}/target
+			"""
+		);
+
+		var result = await HttpFileRunner.RunAsync(file, options: Host(server));
+
+		result.Succeeded.Should().BeFalse("a continued failure is still a failure");
+		result.Exchanges.Should().HaveCount(3, "the third request fails without continue, so the fourth is not sent");
+		result.Failures.Select(f => f.Request.Line).Should().Equal(result.File.Requests[0].Line, result.File.Requests[2].Line);
+		result.Failure.Should().BeSameAs(result.Failures[0]);
+	}
+
+	[Test]
+	public async Task AFailureWithoutContinueStillStopsTheRun()
+	{
+		await using var server = new TestServer();
+		var file = Write("# @expect status 200\nGET {{host}}/secure\n\n###\nGET {{host}}/target");
+
+		var result = await HttpFileRunner.RunAsync(file, options: Host(server));
+
+		result.Failures.Should().ContainSingle();
+		result.Exchanges.Should().ContainSingle();
+	}
+
+	[Test]
+	public async Task ARequestThatCannotBeSentContinuesToo()
+	{
+		await using var server = new TestServer();
+		var file = Write("# @continue-on-failure\nGET {{missing}}/x\n\n###\nGET {{host}}/target");
+
+		var result = await HttpFileRunner.RunAsync(file, options: Host(server));
+
+		result.Failures.Should().ContainSingle();
+		result.Exchanges.Should().ContainSingle("the second request ran");
+	}
 }

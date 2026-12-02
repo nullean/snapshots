@@ -1040,7 +1040,16 @@ two sites. This change is the rules and what reads them; running the two sites i
   property failing second), for every exchange, `@each` or not, and the exchange's `Case` lets it tell cases apart. A reason is
   a failed request like an unmet `@expect`: the run stops there, in both transcript modes, redacted, with the response in the
   transcript. `TranscriptMode.Off` is how a run has no pinned value, so no new mode. An oracle that throws propagates: a bug
-  in the property must not read as a response failure. Stopping at the first violation is deliberate for now; collecting all
-  of them is the continue-on-failure issue (#126), which this does not pre-empt.
+  in the property must not read as a response failure. Without `@continue-on-failure` the run stops at the first violation;
+  with it the violation is recorded like any other failure and the run goes on (see the continue-on-failure section below).
 - **Public API:** `HttpFileEach`, `HttpFileDirectives.Each`, `HttpFileExchange.Case`, `HttpFileRunFailure.Case`,
   `HttpFileRunOptions.Oracle` and `HttpFileSnapshotOptions.Oracle` are added; nothing changes for existing callers.
+
+## Continue-on-failure for `@expect`
+
+- **A per-request directive, `# @continue-on-failure`, and no file-level mode.** The default stays the first failure stopping the run. A file-level switch would need the file header's metadata parsing (shared with journeys) and a way to turn it off per request; the per-request directive composes with the existing ones and a probe matrix only repeats one comment line. A file-level mode can be added later on top of the same runner loop.
+- **It covers every failure of that request, not only `@expect`:** an unresolved reference, a send error and a timeout are recorded and continued past too. A refused write in a read-only run is not: it stays a stop, whatever the request says, so a read-only run can never be talked into more.
+- **`HttpFileRunResult.Failure` becomes the first of `Failures`.** Consumers that read `Failure` (snapshot, compare, CLI) still see a failed run and exit non-zero; a continued failure must never read as success, so `Succeeded` is false when any request failed. Only `HttpFileSnapshot` lists all of them (`N requests failed:`); a single failure keeps its "Request stopped at" message, and site compare reports the first.
+- **`@continue-on-failure` covers `@each` cases and the oracle.** The directive is on the request, so it applies to every case: each
+  failed case (an unmet `@expect` or an oracle reason) is its own entry in `Failures`, labelled with its case, and the next case
+  runs. Without the directive the first failed case stops the run, as before. A refused write in a read-only run still stops.

@@ -84,6 +84,7 @@ namespace Nullean.HttpFileParser
     static bool operator !=(HttpFileContext? left, HttpFileContext? right)
 
   sealed class HttpFileDirectives
+    bool ContinueOnFailure { get; }
     IReadOnlyList<HttpFileEach> Each { get; }
     IReadOnlyList<HttpExpectation> Expectations { get; }
     bool NoCookieJar { get; }
@@ -221,6 +222,7 @@ namespace Nullean.HttpFileParser
   sealed class HttpFileRunResult
     IReadOnlyList<HttpFileExchange> Exchanges { get; }
     HttpFileRunFailure? Failure { get; }
+    IReadOnlyList<HttpFileRunFailure> Failures { get; }
     HttpFile File { get; }
     IReadOnlyList<HttpSensitiveValue> SensitiveValues { get; }
     bool Succeeded { get; }

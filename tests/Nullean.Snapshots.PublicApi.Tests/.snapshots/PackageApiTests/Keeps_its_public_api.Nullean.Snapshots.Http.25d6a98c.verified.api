@@ -104,6 +104,7 @@ namespace Nullean.Snapshots.Http
     HttpTranscript(string File, string Text, HttpFileFailure? Failure)
     const string OriginToken = "{origin}"
     HttpFileFailure? Failure { get; init; }
+    IReadOnlyList<HttpFileFailure> Failures { get; init; }
     string File { get; init; }
     TranscriptMode Mode { get; init; }
     string Text { get; init; }

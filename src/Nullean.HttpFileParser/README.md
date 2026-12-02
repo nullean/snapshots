@@ -79,7 +79,7 @@ their line and request line.
 - `{{login.response.body.$.token}}`, `{{login.response.body.*}}`, `{{login.response.headers.Location}}` and the same
   with `request`. JSONPath supports `$`, `.name`, `["name"]` and `[n]`.
 - `# @no-redirect`, `# @no-cookie-jar`, `# @timeout 30`.
-- `# @readonly` (a request that only reads, though it is not a GET; sent by a run with `HttpFileRunOptions.ReadOnly`, which refuses every other write) and `# @expect` checks after the response: `status 200` or `2xx`, `header content-type ~ json`, `json $.a[*].b equals|contains value`. The run stops at the first that does not hold.
+- `# @readonly` (a request that only reads, though it is not a GET; sent by a run with `HttpFileRunOptions.ReadOnly`, which refuses every other write) and `# @expect` checks after the response: `status 200` or `2xx`, `header content-type ~ json`, `json $.a[*].b equals|contains value`. The run stops at the first that does not hold, unless the request has `# @continue-on-failure`, which records the failure and runs the next request (`Failures` lists them all).
 
 - `# @each name in "a", "b"` and `# @each a, b in file ./cases.json` (a JSON array of objects or arrays): our extension, which
   runs the request once per value, binding the names as variables (several lines make a matrix). `HttpFileExchange.Case`
