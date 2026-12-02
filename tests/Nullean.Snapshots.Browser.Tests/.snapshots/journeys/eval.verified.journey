@@ -1,0 +1,19 @@
+## eval window.shop.count()
+url: {origin}/api.html
+> 3
+
+## eval "window.shop.search('lamp')"
+url: {origin}/api.html
+> ["Red lamp","Blue lamp"]
+
+## eval "window.shop.search('chair').then(r => r.length)"
+url: {origin}/api.html
+> 1
+
+## eval "window.shop.search('nothing')"
+url: {origin}/api.html
+> []
+
+## eval undefined
+url: {origin}/api.html
+> undefined

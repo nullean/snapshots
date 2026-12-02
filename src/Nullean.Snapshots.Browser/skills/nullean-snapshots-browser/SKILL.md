@@ -61,8 +61,11 @@ image. Rule reference: https://snapshots.nullean.net/workflow/expected-differenc
   `ArgumentException`: it is for `.http` runs.
 - Chrome must be installed (`CDP_CHROME`, `CHROME_PATH`, usual folders, `PATH`). One Chrome per process; each journey
   gets its own context.
-- Use `find role ... --name`, `find label` or CSS. `@e` refs and `eval` are not journey commands. `open about:blank` is
-  refused.
+- Use `find role ... --name`, `find label` or CSS. `@e` refs are not journey commands. `open about:blank` is refused.
+- `eval <js>` records a JavaScript expression's value as JSON in the transcript (`undefined` when it has none; a promise is
+  awaited), so a page's JS API can be pinned: `eval "window.shop.search('lamp')"`. `wait --fn <expression>` waits until an
+  expression is truthy and records nothing. An expression that throws fails the step: guard it with `window.x && window.x.y`.
+  Both need Nullean.Cdp.Journeys 0.14.0 or later.
 - `RunAsync` never checks `@requires` or `@mutates`; call `SkipReason` first.
 
 Docs: https://snapshots.nullean.net/formats/browser
