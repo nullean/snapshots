@@ -176,7 +176,9 @@ internal sealed class HttpCli(
 		bool readOnly = false,
 		IReadOnlyList<string>? allow = null,
 		IReadOnlyList<string>? writePath = null,
-		IReadOnlyList<string>? writeField = null
+		IReadOnlyList<string>? writeField = null,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -235,6 +237,7 @@ internal sealed class HttpCli(
 					fileSystem.Path.Combine(_root, path.Replace("{name}", fileSystem.Path.GetFileNameWithoutExtension(httpFile), StringComparison.Ordinal))
 				);
 
+		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.CompareSpec, "snap http compare");
 		var exit = ExitCode.Ok;
 		foreach (var file in files)
 		{
@@ -258,22 +261,34 @@ internal sealed class HttpCli(
 				Run = new HttpFileSnapshotOptions { Variables = shared, Headers = headers ?? [], ReadOnly = readOnly, Scope = scope },
 			};
 			SiteComparisonResult result;
+			var started = System.Diagnostics.Stopwatch.GetTimestamp();
 			try
 			{
 				result = await HttpFileSnapshot.CompareCoreAsync(file, options, run, store, cancellationToken).ConfigureAwait(false);
 			}
-			catch (Exception e) when (e is HttpFileParseException or ExpectedDifferencesException or InvalidOperationException)
+			catch (HttpFileParseException e)
 			{
 				error.WriteLine(e.Message);
+				report.Add(HttpChecks.ParseErrors(display, file, e, p => fileSystem.Path.GetRelativePath(_root, p).Replace('\\', '/')));
+				exit = Math.Max(exit, ExitCode.Usage);
+				continue;
+			}
+			catch (Exception e) when (e is ExpectedDifferencesException or InvalidOperationException)
+			{
+				error.WriteLine(e.Message);
+				report.Add([HttpChecks.NotRead(display, file, e.Message, "compare")]);
 				exit = Math.Max(exit, ExitCode.Usage);
 				continue;
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 			{
 				error.WriteLine($"Error: {display}: {e.Message}");
+				report.Add([HttpChecks.NotRead(display, file, e.Message, "compare")]);
 				exit = Math.Max(exit, ExitCode.Io);
 				continue;
 			}
+
+			report.Add([HttpChecks.Compare(display, file, result, System.Diagnostics.Stopwatch.GetElapsedTime(started))]);
 
 			if (result.Recorded.Count > 0)
 				output.WriteLine(
@@ -289,7 +304,7 @@ internal sealed class HttpCli(
 			}
 		}
 
-		return exit;
+		return report.Finish(exit, targetUri!.ToString());
 	}
 
 	/// <summary>
@@ -306,7 +321,9 @@ internal sealed class HttpCli(
 		string? environment = null,
 		IReadOnlyList<string>? variables = null,
 		string? results = null,
-		bool readOnly = false
+		bool readOnly = false,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -359,6 +376,10 @@ internal sealed class HttpCli(
 			Duration = span,
 			Run = new HttpFileSnapshotOptions { Environment = environment, Variables = values, ReadOnly = readOnly },
 		};
+		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.Spec, "snap http load");
+
+		string Display(string file) => fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/');
+
 		HttpLoadResult result;
 		try
 		{
@@ -367,15 +388,18 @@ internal sealed class HttpCli(
 		catch (HttpFileParseException e)
 		{
 			error.WriteLine(e.Message);
-			return ExitCode.Usage;
+			report.Add(HttpChecks.ParseErrors(Display(e.Errors[0].Path), e.Errors[0].Path, e, Display));
+			return report.Finish(ExitCode.Usage);
 		}
 		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 		{
 			error.WriteLine($"Error: {e.Message}");
-			return ExitCode.Io;
+			report.Add([HttpChecks.NotRead(Display(files[0]), files[0], e.Message, "load")]);
+			return report.Finish(ExitCode.Io);
 		}
 
-		output.Write(result.Render(f => fileSystem.Path.GetRelativePath(_root, f).Replace('\\', '/')));
+		output.Write(result.Render(Display));
+		var exit = ExitCode.Ok;
 		if (results is not null)
 		{
 			var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, results));
@@ -384,18 +408,20 @@ internal sealed class HttpCli(
 				if (fileSystem.Path.GetDirectoryName(path) is { Length: > 0 } folder)
 					fileSystem.Directory.CreateDirectory(folder);
 				fileSystem.File.WriteAllText(path, ResultLines(result));
+				output.WriteLine($"Wrote {result.Requests.Count + result.Shed.Count} line(s) to {results}.");
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 			{
 				error.WriteLine($"Error: {results}: {e.Message}");
-				return ExitCode.Io;
+				exit = ExitCode.Io;
 			}
-
-			output.WriteLine($"Wrote {result.Requests.Count + result.Shed.Count} line(s) to {results}.");
 		}
 
 		// Shed arrivals and error statuses are what a load run measures; only requests that could not complete fail it.
-		return result.Failures.Any() ? ExitCode.Pending : ExitCode.Ok;
+		if (exit == ExitCode.Ok && result.Failures.Any())
+			exit = ExitCode.Pending;
+		report.Add(HttpChecks.Load(result, Display));
+		return report.Finish(exit, null, result.Render(Display));
 	}
 
 	/// <summary>One JSON object per request and per shed arrival: <c>arrival</c>, <c>file</c>, <c>request</c>, <c>status</c>, <c>elapsedMs</c>, <c>error</c>; a shed arrival has <c>"shed":true</c> and <c>atMs</c>.</summary>
@@ -632,6 +658,8 @@ internal sealed class HttpCommands
 	/// <param name="allow">Host the requests may reach (repeatable): shop.test, *.shop.test or *. Any other host is refused before the request is sent. The baseline and target sites are always allowed with it. Without it every host is allowed.</param>
 	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
 	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
+	/// <param name="junit">Write a JUnit XML report here: one test case per file, failed when a difference is not expected. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="githubActions">Print GitHub Actions annotations (::error on the .http file, ::warning at a stale rule's own line) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
 		string? baseline = null,
@@ -649,7 +677,9 @@ internal sealed class HttpCommands
 		bool readOnly = false,
 		string[]? allow = null,
 		string[]? writePath = null,
-		string[]? writeField = null
+		string[]? writeField = null,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		var cli = new HttpCli(
@@ -677,7 +707,9 @@ internal sealed class HttpCommands
 			readOnly,
 			allow,
 			writePath,
-			writeField
+			writeField,
+			junit,
+			githubActions
 		).ConfigureAwait(false);
 	}
 
@@ -697,6 +729,8 @@ internal sealed class HttpCommands
 	/// <param name="results">Write every request (and shed arrival) as a JSON line to this file.</param>
 	/// <param name="root">The folder files and globs are relative to. Defaults to the current folder.</param>
 	/// <param name="readOnly">Refuse any request that is not GET, HEAD or OPTIONS unless it carries '# @readonly'. Use it against a live service.</param>
+	/// <param name="junit">Write a JUnit XML report here: one test case per file and request, its time the total of that request over the run, failed when any of its requests failed. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="githubActions">Print GitHub Actions annotations (::error on the .http file at the line of a failure) and append a step summary with the load report to $GITHUB_STEP_SUMMARY. Shed arrivals are in the summary, not a failure. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Load(
 		[Argument] string[] files,
 		double rps = 1,
@@ -706,7 +740,9 @@ internal sealed class HttpCommands
 		string[]? var = null,
 		string? results = null,
 		string? root = null,
-		bool readOnly = false
+		bool readOnly = false,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		var cli = new HttpCli(
@@ -717,6 +753,8 @@ internal sealed class HttpCommands
 			HttpFileSnapshot.RunFileAsync,
 			Environment.GetEnvironmentVariable
 		);
-		return await cli.LoadAsync(files, rps, concurrency, duration, CancellationToken.None, env, var, results, readOnly).ConfigureAwait(false);
+		return await cli.LoadAsync(files, rps, concurrency, duration, CancellationToken.None, env, var, results, readOnly, junit, githubActions).ConfigureAwait(
+			false
+		);
 	}
 }

@@ -790,6 +790,16 @@ image or a transcript is not something to read in a source file.
 - **A JUnit file that cannot be written is exit 3 on the new commands.** The workflow expects the artifact, so a missing one is an
   error, but it is not a usage error and the run's own result is still printed. Journeys keep what they do: the exception reaches
   the caller. Reporting changes no other exit code.
+- **`snap http compare` is one case per file, and a stale rule is a warning at the rule.** A comparison has no per-request verdicts,
+  so the file's `compare` case is failed with the failure message. A stale rule is fixed in the `.differences` file, so the
+  warning carries the rule's own file and line. It is skipped when the run pruned, since the rules are then being rewritten.
+  The line of a request that failed inside a comparison is not carried: the message names it, and a compare is a file-level finding.
+- **`snap http load` is one case per file and request, and what it measures is not a verdict.** The case time is the total of its
+  requests and it fails when any failed, at the line of the first failure. Shed arrivals and error statuses are what the run
+  measures, so they appear in the step summary (the rendered load figures, as a text block) and in no case.
+- **`snap process run` is one case named by the snapshot's key**, at the `--snapshot` file. The result is redacted before it is
+  rendered, and the report is built from the compared snapshot only, so a secret that never reaches the snapshot cannot reach
+  JUnit, an annotation or the summary; a test runs the real runner to pin that.
 - **`--github-actions` is one switch for annotations and the step summary**, `--no-github-actions` turns both off, and without it
   `GITHUB_ACTIONS=true` decides. It is read from the variables the CLI is given, not the process's, so a test sets them and the
   real environment cannot leak in. On `snap journey run` and `compare` the default is what it was; only an explicit switch changes it.

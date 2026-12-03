@@ -27,11 +27,12 @@ Without an artifacts folder they are in each test project's `obj/snapshots/recei
 
 ## Reporting in CI
 
-`snap journey run`, `snap journey compare` and `snap http run` report to the CI page as well as the log:
+`snap journey run`, `snap journey compare`, `snap http run`, `snap http compare`, `snap http load` and `snap process run`
+report to the CI page as well as the log:
 
 - `--junit <file>` writes a JUnit XML report that test reporters and most CI systems read. The file is written whatever
-  the result, and a file that cannot be written ends a `snap http run` with exit code 3, since the artifact a workflow
-  expects is missing.
+  the result, and a file that cannot be written ends an `snap http` or `snap process` command with exit code 3, since the
+  artifact a workflow expects is missing.
 - In a GitHub Actions job (`GITHUB_ACTIONS=true`), or with `--github-actions`, a failure is an `::error` annotation
   that shows on the pull request at the file and line, and the totals and each failure are appended to the step summary
   (`GITHUB_STEP_SUMMARY`). `--no-github-actions` turns both off. GitHub shows ten error annotations per step, so the
@@ -53,6 +54,19 @@ without `.http`:
 
 A transcript that differs after a request failed is not reported twice: the failed request is the finding, and the partial
 transcript would differ anyway. Reporting never changes an exit code, except for a JUnit file that cannot be written.
+
+The other commands report like this:
+
+| Command | JUnit case | Annotation |
+|---|---|---|
+| `snap http compare` | one `compare` case per file, failed when something differs that no rule explains | `::error` on the `.http` file |
+| `snap http compare`, a stale rule | none | `::warning` at the rule's own line of the `.differences` file |
+| `snap http load` | one case per file and request, its time the total of its requests, failed when a request failed | `::error` at the line of the first failure |
+| `snap process run` | one case named by the snapshot's key, failed when the result differs from the verified one | `::error` on the `--snapshot` file |
+
+Shed arrivals and error statuses are what a load run measures, so they are not failures: the load figures are in the step
+summary only. The process case holds only what the snapshot shows, so a value redacted with `--redact-env` stays redacted
+in the report. A stale rule only warns when the comparison did not prune.
 
 ```yaml
 - run: snap http run 'tests/Shop.Tests/http/**/*.http' --env ci --junit artifacts/http.xml
