@@ -33,6 +33,8 @@
     <!-- The CLI ships self-contained with its own copy of this assembly, so the internals cannot drift apart. -->
     <InternalsVisibleTo Include="snap" />
     <InternalsVisibleTo Include="Nullean.Snapshots.Cli.Tests" />
+    <!-- The shared reporting types (JUnit, GitHub Actions) the console runner reports through. -->
+    <InternalsVisibleTo Include="Nullean.Snapshots.Browser.Console" />
   </ItemGroup>
 
 </Project>

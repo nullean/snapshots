@@ -754,6 +754,24 @@ image or a transcript is not something to read in a source file.
 - **On by detection, off by an option.** `GITHUB_ACTIONS` turns it on, and the tests clear it, so the output of the other
   tests does not change in CI.
 
+## One reporting implementation
+
+- **Internal types in core, not a package.** JUnit XML, annotations, log groups and the step summary live in `Nullean.Snapshots/Reporting`
+  (`CheckResult`, `JUnitReport`, `GitHubActionsReport`) and reach `Nullean.Snapshots.Browser.Console` and `snap` through
+  `InternalsVisibleTo`, the way the CLI already reaches core. The journey runner could not be the home: it drags in Nullean.Cdp, and
+  `snap http` and `snap process` must not. A new package would be a public API for something only our own tools use. Core
+  stays dependency-free (`XmlWriter` is part of the BCL and was already AOT-compiled with the runner).
+- **The model carries the words each report needs, not a journey.** A `CheckResult` has a class name and a name, a status, a time, and
+  a `CheckProblem` with the JUnit message and text, the plain message, the failing command and line, and the facts (page, screenshot).
+  The journey adapter in Browser.Console fills it from a `JourneyOutcome` and keeps the journey strings ("journey did not run",
+  "transcript differs", `Page:`, `Screenshot:`), so the journey output is unchanged byte for byte.
+- **`ClassName` and `Name` are explicit.** Journeys split their id on the last `/`, which is right for a path and wrong for the name of
+  a request, which can be a URL. Each source decides its own split.
+- **JUnit is rendered to a string and written separately** through `IFileSystem` (UTF-8, no byte order mark, the folder created), so a CLI
+  test checks the report on a mock file system. Journeys still write on the real one and still throw when they cannot, as before.
+- **The workspace is a parameter.** The annotation path takes the workspace as an argument, so a test can inject it; the journey code
+  still reads `GITHUB_WORKSPACE` itself.
+
 ## Retries
 
 - **Off by default, per journey.** `Retries` (`--retries`) reruns only the journey that failed, in the same Chrome and in the
