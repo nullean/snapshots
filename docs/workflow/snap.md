@@ -143,7 +143,7 @@ the environment, and `--header` (repeatable) writes another response header, as 
 without comparing the transcript, `--transcript shape` compares only the properties of JSON bodies
 ([shapes](../formats/http.md#shapes-properties-without-values)), and `--read-only` refuses any request that is not GET, HEAD or OPTIONS unless it carries
 `# @readonly`. `--allow <host>`, `--write-path <pattern>` and `--write-field <path=pattern>` (repeatable) scope the run to
-one target and refuse anything outside it before it is sent ([scoping a run](../formats/http.md#scoping-a-run-to-one-target)); `snap http compare` takes them too. It
+one target and refuse anything outside it before it is sent ([scoping a run](../formats/http.md#scoping-a-run-to-one-target)); `--deny-pattern <regex>` (repeatable) is the response-side counterpart and fails any response whose body matches; `--project <folder>` holds `.snapshots/` when no `*.csproj` is above the files ([snapshots with no C# project](../formats/http.md#snapshots-with-no-c-project)). `snap http compare` takes all of them too. It
 sends with the runner's own client, which follows redirects itself and decompresses bodies; secrets come from the
 environment files, `.env` files, the process environment and user secrets, and are redacted as in a test.
 

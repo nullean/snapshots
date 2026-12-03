@@ -1256,3 +1256,12 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **Human labels only.** The package scores what a person judged. LLM labels are a judy CLI feature with a cache file and a review step; they do not belong in a test that must give the same answer tomorrow.
 - **`.differences` is not used.** Rule files apply only when two sites are compared, never to a verified file, and a list of expected rank changes would need editing on every index refresh. The tolerance rule does that job. Not done: letting a rule file excuse a named query.
 - **One dependency, justified.** `Nullean.Judy` is the only new package reference. It is AOT-compatible and itself depends only on SharpYaml.
+
+## `--deny-pattern` and `--project` on `snap http run` and `compare` (#146, #147)
+
+- **`--deny-pattern` is the existing `Oracle`, built from regular expressions, not a new check in `HttpRunScope`.** The scope runs on the request before it is sent; a body check needs the response, and the runner already has the hook that runs after each response and each `@each` case, after the request's own `@expect` lines. So it composes with `@continue-on-failure` and `@known-fault` exactly as an oracle does, and fails as `oracle: ...`.
+- **Regular expressions, unlike the globs of `--allow`/`--write-path`.** A deny rule searches free text for a shape (`at .*:line \d+`), which a glob cannot express. An invalid pattern is a usage error; matching has a 5 s timeout, reported as a failure rather than a hang.
+- **The reason names the pattern and never the matched text**: the point of the check is that the text must not leak, and a CI log or JUnit report would otherwise carry it.
+- **`compare` now passes `Oracle` to both site runs.** `HttpSiteComparison` rebuilt the options field by field and dropped it, so an `Oracle` set on `HttpCompareOptions.Run` was silently ignored. A C# caller that set one now gets it enforced; that is the documented behaviour.
+- **`--project <folder>` replaces the csproj walk for the whole run; it does not search first.** One folder per run keeps the keys and received files predictable. The project name is the folder's name, received files go to `obj/snapshots/received` there. `snap http load` needs nothing: it writes no snapshots and never touches the resolver. `snap journey run`/`compare` have the same walk and are not changed here.
+- **Not done: `@expect-if <condition> then <expectation>`**, the lower-confidence companion idea in #147. It needs a condition grammar of its own and is a separate change.

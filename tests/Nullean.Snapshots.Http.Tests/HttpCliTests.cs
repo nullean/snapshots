@@ -43,7 +43,8 @@ public class HttpCliTests
 			bool readOnly = false,
 			string[]? allow = null,
 			string[]? writePath = null,
-			string[]? writeField = null
+			string[]? writeField = null,
+			string[]? denyPattern = null
 		) =>
 			new HttpCli(
 				P.Fs,
@@ -56,7 +57,20 @@ public class HttpCliTests
 					return Task.FromResult(Transcript!(file));
 				},
 				k => Env.GetValueOrDefault(k)
-			).RunAsync(patterns, environment, variables, CancellationToken.None, headers, variant, transcript, readOnly, allow, writePath, writeField);
+			).RunAsync(
+				patterns,
+				environment,
+				variables,
+				CancellationToken.None,
+				headers,
+				variant,
+				transcript,
+				readOnly,
+				allow,
+				writePath,
+				writeField,
+				denyPattern: denyPattern
+			);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
 
@@ -362,6 +376,115 @@ public class HttpCliTests
 
 		(output + error.ToString()).Should().Be("ok   Nullean.Snapshots.Http.Tests/http/orders" + Environment.NewLine);
 		exit.Should().Be(0);
+	}
+
+	/// <summary>A folder of its own, with no *.csproj in it or above it, holding one .http file.</summary>
+	private sealed class Standalone : IDisposable
+	{
+		public string Directory { get; } = Path.Combine(Path.GetTempPath(), "snap-standalone-" + Guid.NewGuid().ToString("N"));
+
+		public Standalone(string request)
+		{
+			System.IO.Directory.CreateDirectory(Path.Combine(Directory, "journeys"));
+			File.WriteAllText(Path.Combine(Directory, "journeys", "text.http"), request);
+		}
+
+		public async Task<(int Exit, string Output, string Error)> Run(string? project = null, string[]? denyPattern = null, string? transcript = null)
+		{
+			var output = new StringWriter();
+			var error = new StringWriter();
+			var cli = new HttpCli(new FileSystem(), Directory, output, error, HttpFileSnapshot.RunFileAsync, _ => null);
+			var exit = await cli.RunAsync(
+				["journeys/*.http"],
+				null,
+				["host=" + TestServer.Shared.Host],
+				CancellationToken.None,
+				transcript: transcript,
+				project: project,
+				denyPattern: denyPattern
+			);
+			return (exit, output.ToString(), error.ToString());
+		}
+
+		public void Dispose() => System.IO.Directory.Delete(Directory, true);
+	}
+
+	[Test]
+	public async Task WithoutAProjectAFileWithNoCsprojAboveItCannotBeAnchored()
+	{
+		using var folder = new Standalone("GET {{host}}/api/text\n");
+
+		var run = () => folder.Run();
+
+		await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no *.csproj in any folder above it*");
+	}
+
+	[Test]
+	public async Task TheProjectFlagAnchorsSnapshotsWhereNoCsprojIs()
+	{
+		using var folder = new Standalone("GET {{host}}/api/text\n");
+
+		var (exit, output, _) = await folder.Run(project: ".");
+
+		// No verified file yet: the run compares, fails and writes the received file under the anchor, instead of throwing.
+		exit.Should().Be(1);
+		output.Should().Contain(".snapshots");
+		Directory.Exists(Path.Combine(folder.Directory, "obj", "snapshots", "received")).Should().BeTrue();
+	}
+
+	[Test]
+	public async Task AProjectThatIsNotAFolderIsAUsageError()
+	{
+		using var folder = new Standalone("GET {{host}}/api/text\n");
+
+		var (exit, _, error) = await folder.Run(project: "missing");
+
+		exit.Should().Be(2);
+		error.Should().Be("Error: --project 'missing' is not a folder." + Environment.NewLine);
+	}
+
+	[Test]
+	public async Task ADenyPatternFailsAResponseWhoseBodyMatchesAndDoesNotQuoteTheBody()
+	{
+		using var folder = new Standalone("GET {{host}}/api/text\n");
+
+		var (exit, output, _) = await folder.Run(project: ".", denyPattern: ["status: \\d+"], transcript: "off");
+
+		exit.Should().Be(1);
+		output.Should().Contain("oracle: the response body matches --deny-pattern 'status: \\d+'").And.NotContain("line one");
+	}
+
+	[Test]
+	public async Task ADenyPatternThatDoesNotMatchLeavesTheRunPassing()
+	{
+		using var folder = new Standalone("GET {{host}}/api/text\n");
+
+		var (exit, _, _) = await folder.Run(project: ".", denyPattern: ["Exception", "at .*:line \\d+"], transcript: "off");
+
+		exit.Should().Be(0);
+	}
+
+	[Test]
+	public async Task ABadDenyPatternIsAUsageErrorAndNothingRuns()
+	{
+		var run = new Run();
+
+		(await run.Invoke(["http/shop.http"], denyPattern: ["("])).Should().Be(2);
+
+		run.Error.Should().StartWith("Error: --deny-pattern '(' is not a regular expression");
+		run.Ran.Should().BeEmpty();
+	}
+
+	[Test]
+	public async Task TheDenyPatternBecomesTheRunnersOracle()
+	{
+		var run = new Run();
+
+		await run.Invoke(["http/shop.http"], denyPattern: ["secret"]);
+		await run.Invoke(["http/shop.http"]);
+
+		run.Ran[0].Options.Oracle.Should().NotBeNull();
+		run.Ran[1].Options.Oracle.Should().BeNull();
 	}
 
 	private static HttpFileParseException ParseError()

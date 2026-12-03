@@ -221,6 +221,7 @@ public class HttpSiteCompareTests
 		public StringWriter Err { get; } = new();
 		public List<(string Host, TranscriptMode Mode, string? Environment)> Ran { get; } = [];
 		public List<HttpRunScope?> Scopes { get; } = [];
+		public List<bool> Oracles { get; } = [];
 		public Func<string, string> Text { get; set; } = host => Catalog(host.Contains("preview", StringComparison.Ordinal));
 
 		public Task<int> Invoke(
@@ -234,7 +235,8 @@ public class HttpSiteCompareTests
 			string? baselineEnv = null,
 			string? targetEnv = null,
 			string[]? allow = null,
-			string[]? writePath = null
+			string[]? writePath = null,
+			string[]? denyPattern = null
 		) =>
 			new HttpCli(
 				P.Fs,
@@ -246,6 +248,7 @@ public class HttpSiteCompareTests
 					var host = options.Variables["host"];
 					Ran.Add((host, options.Transcript, options.Environment));
 					Scopes.Add(options.Scope);
+					Oracles.Add(options.Oracle is not null);
 					return Task.FromResult(new HttpTranscript(file, Text(host), null));
 				},
 				_ => null
@@ -265,7 +268,8 @@ public class HttpSiteCompareTests
 				prune,
 				false,
 				allow,
-				writePath
+				writePath,
+				denyPattern: denyPattern
 			);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -286,6 +290,19 @@ public class HttpSiteCompareTests
 		run.Scopes[0]!.Hosts.Should().Equal("cdn.test", "prod.test", "preview.test");
 		run.Scopes[0]!.WritePaths.Should().Equal("/run1-*/**");
 		plain.Scopes.Should().OnlyContain(s => s == null);
+	}
+
+	[Test]
+	public async Task ADenyPatternReachesBothRunsOfACompare()
+	{
+		var run = new CompareRun();
+		var plain = new CompareRun();
+
+		await run.Invoke(denyPattern: ["secret"]);
+		await plain.Invoke();
+
+		run.Oracles.Should().Equal(true, true);
+		plain.Oracles.Should().Equal(false, false);
 	}
 
 	[Test]

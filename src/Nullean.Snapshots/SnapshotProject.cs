@@ -103,6 +103,16 @@ internal sealed class SnapshotProjectResolver(IFileSystem fs)
 		});
 	}
 
+	/// <summary>
+	/// A project anchored at <paramref name="directory"/> itself, with the default folders: for a tree of files with no
+	/// <c>*.csproj</c> above it, where the walk of <see cref="FromCallerFile"/> would find nothing.
+	/// </summary>
+	internal SnapshotProject FromDirectory(string directory)
+	{
+		var full = Full(directory);
+		return new SnapshotProject(fs.Path.GetFileName(full), full, fs.Path.Combine(full, ".snapshots"), DefaultReceived(full), RepositoryRoot(full));
+	}
+
 	private string DefaultReceived(string projectDirectory) => fs.Path.Combine(projectDirectory, "obj", "snapshots", "received");
 
 	private string RepositoryRoot(string projectDirectory)
