@@ -25,6 +25,7 @@ public class PackageApiTests
 			"Nullean.Snapshots.Json",
 			"Nullean.Snapshots.Objects",
 			"Nullean.Snapshots.PublicApi",
+			"Nullean.Snapshots.Relevance",
 			"Nullean.Snapshots.TUnit",
 			"Nullean.Snapshots.Yaml",
 		];

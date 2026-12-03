@@ -1,0 +1,10 @@
+name: fruit
+description: A tiny set for the package's own end-to-end test.
+k: 5
+gates:
+  fruit-app: {success@1: 0.6, ndcg@5: 0.7}
+queries:
+  - {q: yellow fruit, id: yellow, ratings: {/banana: 3, /lemon: 2}}
+  - {q: citrus, id: citrus, ratings: {/lemon: 3, /orange: 3}}
+  - {q: red fruit, id: red, ratings: {/apple: 3, /cherry: 2}}
+  - {q: tropical, id: tropical, ratings: {/banana: 3, /mango: 3}}

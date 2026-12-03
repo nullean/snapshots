@@ -1,0 +1,40 @@
+assembly Nullean.Snapshots.Relevance
+using AwesomeAssertions: AndConstraint<>
+using AwesomeAssertions.Primitives: ObjectAssertions
+using Nullean.Judy.Model: IdNormalizer
+using Nullean.Judy.Running: ISearchTarget, RunOptions
+using Nullean.Judy.Scoring: GateResult, ResultItem, ResultsData
+using Nullean.Snapshots: SnapshotOptions
+using Nullean.Snapshots.Trees: TreeSnapshotFormat
+using System.Collections.Generic: IReadOnlyList<>
+using System.Runtime.CompilerServices: CallerFilePathAttribute
+using struct System.Threading: CancellationToken
+using System.Threading.Tasks: Task<>
+
+namespace Nullean.Snapshots.Relevance
+  static class RelevanceAssertions
+    static AndConstraint<ObjectAssertions> MatchRelevanceSnapshot(this ObjectAssertions assertions, RelevanceDetail detail = RelevanceDetail.Ranks, SnapshotOptions? options = null, string because = "")
+    static AndConstraint<ObjectAssertions> PassItsGates(this ObjectAssertions assertions, string because = "")
+
+  enum RelevanceDetail
+    Scorecard = 0
+    Ranks = 1
+    Hits = 2
+
+  sealed class RelevanceReport
+    RelevanceReport()
+    required IReadOnlyList<GateResult> Gates { get; init; }
+    required IReadOnlyList<ResultItem> Misses { get; init; }
+    required ResultsData Results { get; init; }
+    required string SetPath { get; init; }
+    required string Target { get; init; }
+    string Text { get; }
+
+  static class RelevanceRun
+    static Task<RelevanceReport> RunAsync(string setFile, ISearchTarget target, RunOptions? options = null, IdNormalizer? normalizer = null, CancellationToken cancellationToken = default, [CallerFilePath] string callerFilePath = "")
+
+  static class RelevanceSnapshot
+    const double Alpha = 0.05d
+    static TreeSnapshotFormat Format { get; }
+    static string Render(ResultsData results, RelevanceDetail detail)
+    static string? Tolerance(ResultsData verified, ResultsData actual, out string? summary)
