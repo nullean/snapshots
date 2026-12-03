@@ -22,17 +22,9 @@ description = "Build the solution"
 run = "dotnet build -c Release"
 
 [tasks.test]
-description = "Build, then run every test project, one at a time so a failure names its project (as CI does)"
+description = "Build, then run every test project in parallel, as CI does"
 depends = ["build"]
-run = '''
-#!/usr/bin/env bash
-set -uo pipefail
-failed=0
-for project in tests/*/*.csproj; do
-  dotnet test -c Release --no-build --project "$project" || failed=1
-done
-exit $failed
-'''
+run = "dotnet test -c Release --no-build"
 
 [tasks.pack]
 description = "Build, then pack the libraries into .artifacts/package-output (the snap tool packages come from CI's per-RID jobs)"

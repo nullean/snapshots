@@ -13,7 +13,7 @@ repository:
 ```sh
 mise install       # once, and after the SDK in global.json changes
 mise run build     # dotnet build -c Release
-mise run test      # build, then every test project one at a time, as CI does
+mise run test      # build, then every test project in parallel, as CI does
 mise run pack      # build, then pack the libraries into .artifacts/package-output
 mise run ci        # what CI's build job runs: build, test, pack, curb check
 mise run format    # format the repository with curb
