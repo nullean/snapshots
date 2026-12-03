@@ -394,4 +394,44 @@ public class HttpCliReportTests
 		);
 		transcript.Detail!.Cases.Take(3).Should().OnlyContain(c => c.Elapsed != null, "a case that got a response has a time, a failing one included");
 	}
+
+	[Test]
+	public async Task AKnownFaultOnAnEachRequestIsJudgedPerCaseAndEveryCaseIsSkippedWithItsOwnWarning()
+	{
+		var dir = Path.Combine(Path.GetTempPath(), "snapshots-http-report-tests", Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(dir);
+		await File.WriteAllTextAsync(
+			Path.Combine(dir, "faults.http"),
+			"# @each path in text, whoami\n# @known-fault #7\n# @expect status 201\nGET {{host}}/api/{{path}}\n"
+		);
+		var output = new StringWriter();
+
+		var exit = await new HttpCli(
+			new FileSystem(),
+			dir,
+			output,
+			new StringWriter(),
+			(f, o, ct) => HttpFileSnapshot.RunFileAsync(f, o, ct),
+			k =>
+				k switch
+				{
+					"GITHUB_ACTIONS" => "true",
+					"GITHUB_WORKSPACE" => dir,
+					_ => null
+				}
+		).RunAsync(["faults.http"], null, ["host=" + TestServer.Shared.Host], CancellationToken.None, transcript: "off", junit: Path.Combine(dir, "junit.xml"));
+
+		exit.Should().Be(0, "a known fault does not fail the run");
+		var cases = XDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "junit.xml"))).Root!.Elements("testcase").ToList();
+		cases.Select(c => c.Attribute("name")!.Value).Should().Equal("GET {{host}}/api/{{path}} [path=text]", "GET {{host}}/api/{{path}} [path=whoami]");
+		cases.Should().OnlyContain(c => c.Element("skipped")!.Attribute("message")!.Value == "known fault: #7");
+		var warnings = output.ToString().Split('\n').Where(l => l.StartsWith("::warning", StringComparison.Ordinal)).ToList();
+		warnings.Should().HaveCount(2);
+		warnings
+			.Should()
+			.Contain(w => w.Contains("[path=text]", StringComparison.Ordinal))
+			.And
+			.Contain(w => w.Contains("[path=whoami]", StringComparison.Ordinal));
+		warnings.Should().OnlyContain(w => w.Contains("file=faults.http,line=2", StringComparison.Ordinal));
+	}
 }

@@ -52,6 +52,15 @@ Three defaults keep that from depending on every caller remembering:
   rest and ends with `[output truncated at N characters]`. The program is still read to the end, so it does not block. A
   secret cut in two by the limit leaves nothing of itself behind.
 
+A fourth is opt-in because only the caller knows which programs a workflow means to run:
+
+- **An allow-list of programs.** `--allow-command dotnet --allow-command "node*"` (repeatable; `*` is any characters) lets
+  `snap process run` start only a program whose name, exactly as written after `--`, matches one of them. Any other program is
+  not started: the run fails with exit code 1 and `not run: command 'curl' is not allowed (allowed: dotnet, node*)`, and the
+  JUnit report and the `::error` annotation say so too. The name is matched as written, never resolved, so `dotnet` does not
+  allow `./dotnet` or `/tmp/dotnet`. Put it in the workflow file, where a pull request that widens it shows in review. Without
+  it every program may run. It limits which program starts, not what that program does: `bash` on the list is a shell.
+
 None of this makes it safe to run a command chosen by someone you do not trust: a process can read files and reach the
 network. Run `snap process run` only from workflows and tests that your reviewers see, and give it no secrets it does not need.
 
@@ -75,7 +84,7 @@ pinned (a path inside a test project; its name keys the verified file) and the c
 snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -connect localhost:8443 -tls1_2
 ```
 
-`--cwd`, `--env name=value` (repeatable), `--inherit-env`, `--redact-env NAME` (repeatable), `--max-output` and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
+`--cwd`, `--env name=value` (repeatable), `--inherit-env`, `--redact-env NAME` (repeatable), `--max-output`, `--allow-command` (repeatable) and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
 `snap http run` it writes a received file for `snap review`, never accepts, and never writes the run manifest. Exit codes:
 0 matches, 1 differs or is new, 2 usage. To reduce the output, run a wrapper script that prints the summary.
 

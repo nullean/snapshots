@@ -657,7 +657,8 @@ image or a transcript is not something to read in a source file.
   named wrong for that case. The alternative, a marker that is wrong only when every case holds, would let a fixed case hide
   behind faulty ones and needs the run to defer the verdict until the last case; a matrix with mixed cases is split into requests.
   The oracle still runs on a known-fault exchange, after the expectations. `@continue-on-failure` applies to the wrong-marker
-  failure like any other failure.
+  failure like any other failure. CI reports follow it: every case of the matrix is its own skipped JUnit case (`known fault: <issue>`) with its own
+  `::warning` at the directive's line, so a fixed case is a failed case and not a hidden one (pinned by `HttpCliReportTests`).
 - **`@expect transport refused` is satisfied by `ConnectionError`, `SecureConnectionError` and `ResponseEnded`.** A
   refused or reset connection, a failed TLS handshake and a server that closes the connection without answering (what
   plaintext on a TLS port often looks like). A name that does not resolve and a timeout are not: a typo in the host must
@@ -1231,8 +1232,12 @@ two sites. This change is the rules and what reads them; running the two sites i
   (name contains TOKEN, SECRET, PASSWORD, PASSWD, PASSPHRASE, CREDENTIAL, APIKEY, PRIVATE_KEY, AUTH, BEARER, COOKIE, SESSION or ends in KEY) that are explicit or inherited become `<redacted>`
   in `ProcessResult` itself (stdout, stderr, the argument list), not only in `Render`, so a caller that reads `StandardOutput` is covered. Exact-value matching only: encoded or split secrets
   are not found, and the docs say so. `MaxOutput` defaults to 1,000,000 characters per stream; the stream is drained, not buffered, and when it is cut the last `longest secret - 1` characters are
-  dropped before redaction so a secret straddling the limit leaves no prefix. Not done: an executable allow-list (`--allow-command`), which belongs with the `--allow` scope of #127
-  so there is one model, and bounding the failure message printed in CI.
+  dropped before redaction so a secret straddling the limit leaves no prefix. Not done: bounding the failure message printed in CI.
+- **`--allow-command` is a list of program names, matched as written.** It follows `--allow` of `snap http run` (repeatable, `*` wildcard, empty allows everything, a refusal fails the run
+  and starts nothing) so there is one model, but it matches `command[0]` whole and ordinally and never resolves it: resolving through `PATH` would let a program earlier on the path or a
+  `./dotnet` in the repository pass for `dotnet`, and the point is that the caller names what a workflow may start. It is a limit on which program starts, not a sandbox (an allowed
+  `bash` runs anything), and the docs say so. A refusal is a failed case in the JUnit report and an annotation at the `--snapshot` path, so a reviewer sees it where a mismatch would be. Exit 1,
+  like an `--allow` refusal, not 2: the invocation is well-formed, the run is what is refused.
 
 ## Tolerated differences
 

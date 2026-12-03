@@ -37,7 +37,8 @@ internal sealed class ProcessCli(
 		IReadOnlyList<string>? redactEnvironment = null,
 		int maxOutput = 1_000_000,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		IReadOnlyList<string>? allowCommand = null
 	)
 	{
 		if (command.Count == 0)
@@ -105,6 +106,9 @@ internal sealed class ProcessCli(
 			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
 		);
 		var file = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, snapshot));
+		if (allowCommand is { Count: > 0 } && !allowCommand.Any(pattern => CommandMatches(pattern, command[0])))
+			return RefuseCommand(file, command[0], allowCommand, junit, githubActions);
+
 		var started = System.Diagnostics.Stopwatch.GetTimestamp();
 		var result = await run(
 			new ProcessCommand(command[0], [.. command.Skip(1)])
@@ -145,6 +149,44 @@ internal sealed class ProcessCli(
 
 		return report.Finish(exit);
 	}
+
+	/// <summary>
+	/// Whether <paramref name="command"/>, exactly as given on the command line, matches an <c>--allow-command</c> pattern:
+	/// the whole string, ordinally, where <c>*</c> stands for any characters. A name is matched as written and not
+	/// resolved, so <c>dotnet</c> allows <c>dotnet</c> and not <c>./dotnet</c> or <c>/tmp/dotnet</c>.
+	/// </summary>
+	internal static bool CommandMatches(string pattern, string command)
+	{
+		var parts = pattern.Split('*');
+		if (parts.Length == 1)
+			return string.Equals(pattern, command, StringComparison.Ordinal);
+		if (!command.StartsWith(parts[0], StringComparison.Ordinal) || !command.EndsWith(parts[^1], StringComparison.Ordinal))
+			return false;
+		var at = parts[0].Length;
+		var end = command.Length - parts[^1].Length;
+		if (end < at)
+			return false;
+		for (var i = 1; i < parts.Length - 1; i++)
+		{
+			var found = command.IndexOf(parts[i], at, end - at, StringComparison.Ordinal);
+			if (found < 0)
+				return false;
+			at = found + parts[i].Length;
+		}
+
+		return true;
+	}
+
+	/// <summary>The program is not on the allow-list: it is not run, the run fails and a report still names the refusal.</summary>
+	private int RefuseCommand(string file, string command, IReadOnlyList<string> allowed, string? junit, bool? githubActions)
+	{
+		var message = $"not run: command '{command}' is not allowed (allowed: {string.Join(", ", allowed)})";
+		error.WriteLine($"Error: {message}");
+		var display = fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/');
+		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.ProcessSpec, "snap process run");
+		report.Add([HttpChecks.ProcessRefused(display, file, command, message)]);
+		return report.Finish(ExitCode.Pending);
+	}
 }
 
 /// <summary>Run an external program and pin what it did.</summary>
@@ -173,6 +215,7 @@ internal sealed class ProcessCommands
 	/// <param name="maxOutput">The most characters kept of each of stdout and stderr. Default: 1000000.</param>
 	/// <param name="junit">Write a JUnit XML report here: one test case, failed when the result differs from the snapshot. It holds only what the snapshot shows, so redacted values stay redacted. A report that cannot be written ends the run with exit code 3.</param>
 	/// <param name="githubActions">Print a GitHub Actions ::error annotation on the --snapshot file and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
+	/// <param name="allowCommand">The program the run may start (repeatable): the name exactly as written after '--', where * stands for any characters, such as dotnet or node* . Any other program is not run, and the run fails with exit code 1. Without it every program may run. A name is not resolved, so dotnet does not allow ./dotnet.</param>
 	public static async Task<int> Run(
 		[Argument] string[] command,
 		string? snapshot = null,
@@ -185,7 +228,8 @@ internal sealed class ProcessCommands
 		string[]? redactEnv = null,
 		int maxOutput = 1_000_000,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		string[]? allowCommand = null
 	)
 	{
 		var cli = new ProcessCli(
@@ -208,7 +252,8 @@ internal sealed class ProcessCommands
 			redactEnv,
 			maxOutput,
 			junit,
-			githubActions
+			githubActions,
+			allowCommand
 		).ConfigureAwait(false);
 	}
 }
