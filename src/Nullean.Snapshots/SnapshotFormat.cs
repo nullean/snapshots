@@ -40,6 +40,14 @@ public sealed record SnapshotComparison(
 	string? Summary = null
 )
 {
+	/// <summary>
+	/// Whether a difference is too small to fail the assertion, such as ranks that moved a little against a live index. The
+	/// assertion passes, the received file is still written so <c>snap review</c> can accept it, and
+	/// <see cref="SnapshotResult.Note"/> says what differed. It has no effect on a match, on a missing verified file, or when
+	/// accepting. Defaults to <see langword="false"/>: every difference fails.
+	/// </summary>
+	public bool Tolerated { get; init; }
+
 	/// <summary>A comparison that found no differences.</summary>
 	public static SnapshotComparison Match { get; } = new(true, []);
 }
