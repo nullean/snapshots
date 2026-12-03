@@ -208,6 +208,15 @@ internal static class HttpChecks
 		return compared.Passed ? check : check with { Problem = new CheckProblem("differs from the snapshot", message, message) };
 	}
 
+	/// <summary>A <c>snap process run</c> whose program is not on the <c>--allow-command</c> list: one failed case, at the <c>--snapshot</c> path, that never ran.</summary>
+	public static CheckResult ProcessRefused(string display, string full, string command, string message) =>
+		new("process", command, CheckStatus.Failed, TimeSpan.Zero)
+		{
+			File = display,
+			AnnotationPath = full,
+			Problem = new CheckProblem("command not allowed", message, message)
+		};
+
 	private static CheckResult Failed(string display, string full, string name, int line, string message, TimeSpan elapsed) =>
 		Make(display, full, name, CheckStatus.Failed, elapsed) with
 		{

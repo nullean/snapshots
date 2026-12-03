@@ -161,7 +161,8 @@ public class ProcessCliTests
 		string? junit = null,
 		bool? githubActions = null,
 		string[]? redactEnv = null,
-		Func<ProcessCommand, CancellationToken, Task<ProcessResult>>? runner = null
+		Func<ProcessCommand, CancellationToken, Task<ProcessResult>>? runner = null,
+		string[]? allowCommand = null
 	) =>
 		new ProcessCli(
 			_fs,
@@ -180,7 +181,8 @@ public class ProcessCliTests
 			CancellationToken.None,
 			redactEnvironment: redactEnv,
 			junit: junit,
-			githubActions: githubActions
+			githubActions: githubActions,
+			allowCommand: allowCommand
 		);
 
 	private void AcceptReceived()
@@ -259,4 +261,76 @@ public class ProcessCliTests
 		reports[0].Should().Contain("<failure").And.Contain("redacted");
 		reports.Should().OnlyContain(r => !r.Contains(secret, StringComparison.Ordinal));
 	}
+
+	// --allow-command
+
+	[Test]
+	public async Task AProgramOutsideTheAllowListIsNotRunAndFailsTheRun()
+	{
+		var exit = await Report(["curl", "https://evil.test"], allowCommand: ["dotnet", "node*"], runner: (c, _) =>
+		{
+			_ran.Add(c);
+			return Task.FromResult(new ProcessResult(c, 0, "x", "", false));
+		});
+
+		exit.Should().Be(ExitCode.Pending);
+		_ran.Should().BeEmpty("a refused program is never started");
+		_err.ToString().Should().Contain("not run: command 'curl' is not allowed (allowed: dotnet, node*)");
+		_fs.AllFiles.Should().NotContain(f => f.EndsWith(".received.process", StringComparison.Ordinal), "nothing ran, so nothing is compared");
+	}
+
+	[Test]
+	public async Task AProgramOnTheAllowListRuns()
+	{
+		var exit = await Report(["node20", "-v"], allowCommand: ["dotnet", "node*"], runner: (c, _) =>
+		{
+			_ran.Add(c);
+			return Task.FromResult(new ProcessResult(c, 0, "x", "", false));
+		});
+
+		_ran.Should().ContainSingle().Which.FileName.Should().Be("node20");
+		exit.Should().Be(ExitCode.Pending, "the result is new, as without the allow-list");
+		_err.ToString().Should().NotContain("not allowed");
+	}
+
+	[Test]
+	public async Task APathIsNotAProgramNameTheListAllows()
+	{
+		var exit = await Report(["./dotnet"], allowCommand: ["dotnet"]);
+
+		exit.Should().Be(ExitCode.Pending);
+		_err.ToString().Should().Contain("command './dotnet' is not allowed");
+	}
+
+	[Test]
+	public async Task ARefusedProgramIsAFailedCaseInTheReportsToo()
+	{
+		Env["GITHUB_ACTIONS"] = "true";
+		Env["GITHUB_WORKSPACE"] = Root;
+
+		var exit = await Report(["curl"], junit: "out/junit.xml", allowCommand: ["dotnet"]);
+
+		exit.Should().Be(ExitCode.Pending);
+		var failure = XDocument.Parse(_fs.File.ReadAllText(JunitFile)).Root!.Descendants("failure").Single();
+		failure.Attribute("message")!.Value.Should().Be("command not allowed");
+		failure.Value.Should().Contain("command 'curl' is not allowed");
+		_out.ToString().Should().Contain("::error file=tests/Acme.Tests/process/tls.process").And.Contain("command 'curl' is not allowed");
+	}
+
+	[Test]
+	[Arguments("dotnet", "dotnet", true)]
+	[Arguments("dotnet", "dotnet2", false)]
+	[Arguments("dotnet", "Dotnet", false)]
+	[Arguments("node*", "node", true)]
+	[Arguments("node*", "node20", true)]
+	[Arguments("node*", "xnode", false)]
+	[Arguments("*sh", "bash", true)]
+	[Arguments("*sh", "bash -c", false)]
+	[Arguments("a*b*c", "aXbYc", true)]
+	[Arguments("a*b*c", "abc", true)]
+	[Arguments("a*b*c", "acb", false)]
+	[Arguments("ab*ba", "aba", false)]
+	[Arguments("*", "anything", true)]
+	public void ACommandMatchesAPatternAsAWholeString(string pattern, string command, bool expected) =>
+		ProcessCli.CommandMatches(pattern, command).Should().Be(expected);
 }
