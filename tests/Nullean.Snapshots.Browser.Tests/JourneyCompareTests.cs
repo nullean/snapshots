@@ -18,6 +18,7 @@ public class JourneyCompareTests
 		public StringWriter Out { get; } = new();
 		public StringWriter Err { get; } = new();
 		public List<string> Ran { get; } = [];
+		public string? Project { get; set; }
 		public Func<string, JourneyTranscript>? Prod { get; set; }
 		public Func<string, JourneyTranscript>? Preview { get; set; }
 
@@ -83,13 +84,38 @@ public class JourneyCompareTests
 				reuseBaseline: reuse,
 				record: record,
 				prune: prune,
-				more: new JourneyRunArgs { Interactive = false, ScreenshotOnFailure = screenshotOnFailure },
+				more: new JourneyRunArgs { Interactive = false, ScreenshotOnFailure = screenshotOnFailure, Project = Project },
 				imageDiff: imageDiff
 			);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
 
 		public string Error => Err.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+	}
+
+	[Test]
+	public async Task TheProjectFlagAnchorsACompareWhereNoCsprojIs()
+	{
+		var run = new Run();
+		var folder = run.P.Fs.Path.Combine(TestProject.Root, "standalone");
+		var journey = run.P.Fs.Path.Combine(folder, "journeys", "shop.journey");
+		run.P.Fs.AddFile(journey, new MockFileData("open index.html\nsnapshot -c -s nav\nscreenshot nav.png\n"));
+
+		var without = await run.Compare(patterns: journey);
+		run.Project = folder;
+		var with = await run.Compare(patterns: journey);
+
+		without.Should().Be(1);
+		run.Output.Should().Contain("no *.csproj in any folder above it");
+		with.Should().Be(1);
+		run.Output.Should().Contain("1 unexplained difference(s)");
+		run
+			.P
+			.Fs
+			.Directory
+			.EnumerateFiles(run.P.Fs.Path.Combine(folder, "obj", "snapshots", "received"), "*", SearchOption.AllDirectories)
+			.Should()
+			.NotBeEmpty();
 	}
 
 	[Test]

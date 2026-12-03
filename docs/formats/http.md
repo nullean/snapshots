@@ -353,7 +353,7 @@ not sent: POST path '/other/_doc' matches none of the allowed write paths (/run1
 
 Verified files live in `.snapshots/` next to the test project, which `snap http run` finds by walking up from each
 `.http` file to the nearest `*.csproj`. A tree of journeys at the repository root has none, so every file would fail with
-"no *.csproj in any folder above it". `--project <folder>` (on `snap http run` and `compare`, relative to `--root`)
+"no *.csproj in any folder above it". `--project <folder>` (on `snap http run` and `compare` and on `snap journey run` and `compare`, relative to `--root`)
 names the folder that holds `.snapshots/` directly, and no project file is needed:
 
 ```sh

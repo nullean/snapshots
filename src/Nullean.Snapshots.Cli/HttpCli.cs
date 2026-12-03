@@ -94,7 +94,7 @@ internal sealed class HttpCli(
 		// No test identity, no manifest flush, and the accept variable hidden: comparing is all this does. The project is
 		// always the one holding the .http file, found by walking up to its csproj, never this process's assembly.
 		var projects = new SnapshotProjectResolver(fileSystem);
-		if (!TryAnchor(projects, project, out var anchor, out problem))
+		if (!JourneyCli.TryAnchor(fileSystem, _root, projects, project, out var anchor, out problem))
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
@@ -236,7 +236,7 @@ internal sealed class HttpCli(
 			return ExitCode.Usage;
 
 		var projects = new SnapshotProjectResolver(fileSystem);
-		if (!TryAnchor(projects, project, out var anchor, out problem))
+		if (!JourneyCli.TryAnchor(fileSystem, _root, projects, project, out var anchor, out problem))
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
@@ -593,27 +593,6 @@ internal sealed class HttpCli(
 
 			return null;
 		};
-		return true;
-	}
-
-	/// <summary>
-	/// <c>--project</c>: the folder that holds <c>.snapshots/</c>, given directly instead of found by walking up to a csproj.
-	/// Relative to the root; <see langword="null"/> without the option.
-	/// </summary>
-	private bool TryAnchor(SnapshotProjectResolver projects, string? project, out SnapshotProject? anchor, out string? problem)
-	{
-		anchor = null;
-		problem = null;
-		if (project is null)
-			return true;
-		var directory = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, project));
-		if (!fileSystem.Directory.Exists(directory))
-		{
-			problem = $"Error: --project '{project}' is not a folder.";
-			return false;
-		}
-
-		anchor = projects.FromDirectory(directory);
 		return true;
 	}
 

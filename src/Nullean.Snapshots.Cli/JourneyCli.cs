@@ -80,13 +80,19 @@ internal sealed class JourneyCli(
 			);
 
 		// No test identity, no manifest flush, and the accept variable hidden: comparing is all this does. The project is
-		// always the one holding the journey file, found by walking up to its csproj, never this process's assembly.
+		// the one holding the journey file, found by walking up to its csproj (or --project), never this process's assembly.
 		var projects = new SnapshotProjectResolver(fileSystem);
+		if (!TryAnchor(fileSystem, _root, projects, more?.Project, out var anchor, out problem))
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
+		}
+
 		var engine = new SnapshotEngine(
 			fileSystem,
 			k => k == SnapshotEnvironment.AcceptVariable ? null : getVariable(k),
 			() => null,
-			(site, _) => WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
+			(site, _) => WithArtifactsReceived(fileSystem, anchor ?? projects.FromCallerFile(site.FilePath))
 		);
 		var args = more ?? new JourneyRunArgs();
 		if (
@@ -188,11 +194,17 @@ internal sealed class JourneyCli(
 		}
 
 		var projects = new SnapshotProjectResolver(fileSystem);
+		if (!TryAnchor(fileSystem, _root, projects, args.Project, out var anchor, out problem))
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
+		}
+
 		var engine = new SnapshotEngine(
 			fileSystem,
 			k => k == SnapshotEnvironment.AcceptVariable ? null : getVariable(k),
 			() => null,
-			(site, _) => WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
+			(site, _) => WithArtifactsReceived(fileSystem, anchor ?? projects.FromCallerFile(site.FilePath))
 		);
 		var runFiles = JourneyRunFile.FromPaths(_root, files);
 		// `{name}` in --record and --prune is the journey's file name, so each journey keeps its own file of differences.
@@ -499,11 +511,40 @@ internal sealed class JourneyCli(
 		foreach (var header in args.Headers)
 			Add("--header", header);
 		Add("--viewport", args.Viewport);
+		Add("--project", args.Project);
 		if (args.AllowMutations)
 			parts.Add("--allow-mutations");
 		if (args.ScreenshotOnFailure)
 			parts.Add("--screenshot-on-failure");
 		return string.Join(' ', parts);
+	}
+
+	/// <summary>
+	/// <c>--project</c>: the folder that holds <c>.snapshots/</c>, given directly instead of found by walking up to a csproj.
+	/// Relative to <paramref name="root"/>; <see langword="null"/> without the option. Shared by <c>snap http</c> and <c>snap journey</c>.
+	/// </summary>
+	internal static bool TryAnchor(
+		IFileSystem fileSystem,
+		string root,
+		SnapshotProjectResolver projects,
+		string? project,
+		out SnapshotProject? anchor,
+		out string? problem
+	)
+	{
+		anchor = null;
+		problem = null;
+		if (project is null)
+			return true;
+		var directory = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(root, project));
+		if (!fileSystem.Directory.Exists(directory))
+		{
+			problem = $"Error: --project '{project}' is not a folder.";
+			return false;
+		}
+
+		anchor = projects.FromDirectory(directory);
+		return true;
 	}
 
 	/// <summary>Reads <c>--viewport</c>: <c>1280x800</c>.</summary>
@@ -697,6 +738,9 @@ internal sealed record JourneyRunArgs
 	public string? UserAgent { get; init; }
 	public IReadOnlyList<string> Headers { get; init; } = [];
 	public string? Viewport { get; init; }
+
+	/// <summary>The folder that holds <c>.snapshots/</c>, instead of the nearest one above each journey with a <c>*.csproj</c>.</summary>
+	public string? Project { get; init; }
 	public int Parallel { get; init; } = 4;
 	public int Retries { get; init; }
 	public IReadOnlyList<string> Tags { get; init; } = [];
@@ -771,6 +815,7 @@ internal sealed class JourneyCommands
 	/// <param name="githubActions">Print GitHub Actions annotations and append the step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	/// <param name="verbose">-v, List every skipped journey instead of collapsing a reason that many share.</param>
 	/// <param name="allowAllSkipped">Exit with 0 when every selected journey was skipped. Otherwise a run that checked nothing exits with 1.</param>
+	/// <param name="project">The folder that holds .snapshots/, relative to the root, for journeys with no *.csproj above them. Without it the folder is the nearest one above each journey that holds a *.csproj.</param>
 	/// <param name="screenshotOnFailure">Take a screenshot when a step fails: written to failure.png in the journey's artifacts folder, and drawn under the failure on a terminal that can show images. Off unless asked for, because a page can show private data.</param>
 	public static async Task<int> Run(
 		[Argument] string[] files,
@@ -802,7 +847,8 @@ internal sealed class JourneyCommands
 		bool? githubActions = null,
 		bool verbose = false,
 		bool allowAllSkipped = false,
-		bool screenshotOnFailure = false
+		bool screenshotOnFailure = false,
+		string? project = null
 	)
 	{
 		var browser = new Lazy<Task<Cdp.Browser>>(() => Cdp.Browser.LaunchAsync(), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -847,6 +893,7 @@ internal sealed class JourneyCommands
 				Verbose = verbose,
 				AllowAllSkipped = allowAllSkipped,
 				ScreenshotOnFailure = screenshotOnFailure,
+				Project = project,
 			};
 			return await cli.RunAsync(files, baseUrl, CancellationToken.None, allow, fileRoot, artifacts, variant, transcript, args).ConfigureAwait(false);
 		}
@@ -894,6 +941,7 @@ internal sealed class JourneyCommands
 	/// <param name="verbose">-v, List every skipped journey instead of collapsing a reason that many share.</param>
 	/// <param name="allowAllSkipped">Exit with 0 when every selected journey was skipped. Otherwise a run that checked nothing exits with 1.</param>
 	/// <param name="imageDiff">What a screenshot that differs between the sites means: report (the default: list it with its diff image), fail, or off. Screenshots come from the journey's 'screenshot' steps, one folder per site.</param>
+	/// <param name="project">The folder that holds .snapshots/, relative to the root, for journeys with no *.csproj above them. Without it the folder is the nearest one above each journey that holds a *.csproj.</param>
 	/// <param name="screenshotOnFailure">Take a screenshot when a step fails, on either site: written to failure.png in that site's artifacts folder, and drawn under the failure on a terminal that can show images. Off unless asked for, because a page can show private data.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
@@ -927,7 +975,8 @@ internal sealed class JourneyCommands
 		bool verbose = false,
 		bool allowAllSkipped = false,
 		string imageDiff = "report",
-		bool screenshotOnFailure = false
+		bool screenshotOnFailure = false,
+		string? project = null
 	)
 	{
 		var browser = new Lazy<Task<Cdp.Browser>>(() => Cdp.Browser.LaunchAsync(), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -971,6 +1020,7 @@ internal sealed class JourneyCommands
 				Verbose = verbose,
 				AllowAllSkipped = allowAllSkipped,
 				ScreenshotOnFailure = screenshotOnFailure,
+				Project = project,
 			};
 			return await cli.CompareAsync(
 				files,
