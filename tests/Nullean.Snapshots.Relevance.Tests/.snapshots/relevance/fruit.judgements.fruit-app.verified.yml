@@ -14,70 +14,11 @@ scorecard:
   err@5: 0.8516
   judged@5: 0.4
 by_tag:
-  "words:2":
-    success@1: 1
-    success@3: 1
-    mrr@5: 1
-    ndcg@5: 0.917
-    recall@5: 1
-    err@5: 0.7734
-    judged@5: 0.4
-  "words:1":
-    success@1: 1
-    success@3: 1
-    mrr@5: 1
-    ndcg@5: 1
-    recall@5: 1
-    err@5: 0.9297
-    judged@5: 0.4
+  "words:2": {success@1: 1, success@3: 1, mrr@5: 1, ndcg@5: 0.917, recall@5: 1, err@5: 0.7734, judged@5: 0.4}
+  "words:1": {success@1: 1, success@3: 1, mrr@5: 1, ndcg@5: 1, recall@5: 1, err@5: 0.9297, judged@5: 0.4}
+columns: [first, ndcg@5]
 results:
-  - id: yellow
-    q: yellow fruit
-    mode: unknown
-    first: 1
-    metrics:
-      success@1: 1
-      success@3: 1
-      mrr@5: 1
-      ndcg@5: 1
-      recall@5: 1
-      err@5: 0.8984
-      judged@5: 0.4
-    hits: []
-  - id: citrus
-    mode: unknown
-    first: 1
-    metrics:
-      success@1: 1
-      success@3: 1
-      mrr@5: 1
-      ndcg@5: 1
-      recall@5: 1
-      err@5: 0.9297
-      judged@5: 0.4
-    hits: []
-  - id: red
-    q: red fruit
-    mode: unknown
-    first: 1
-    metrics:
-      success@1: 1
-      success@3: 1
-      mrr@5: 1
-      ndcg@5: 0.834
-      recall@5: 1
-      err@5: 0.6484
-      judged@5: 0.4
-    hits: []
-  - id: tropical
-    mode: unknown
-    first: 1
-    metrics:
-      success@1: 1
-      success@3: 1
-      mrr@5: 1
-      ndcg@5: 1
-      recall@5: 1
-      err@5: 0.9297
-      judged@5: 0.4
-    hits: []
+  yellow: [1, 1]
+  citrus: [1, 1]
+  red: [1, 0.834]
+  tropical: [1, 1]

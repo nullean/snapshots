@@ -10,7 +10,7 @@ public enum RelevanceDetail
 	Scorecard,
 
 	/// <summary>
-	/// The scorecard and, for each query, the rank of its first relevant result and its metrics. This is the default: a moved rank
+	/// The scorecard and, for each query, the rank of its first relevant result and the main metric, on one line. This is the default: a moved rank
 	/// is a diff by query, and the paired test can tell noise from a regression.
 	/// </summary>
 	Ranks,
