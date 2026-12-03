@@ -31,8 +31,30 @@ get text #count
 
 An agent that explored a site with agent-browser can write down the steps that matter as they were, and the same file
 replays in agent-browser after `Journey.ToAgentBrowserBatch`. The commands, quoting and what is left out (refs,
-`eval`, cookies, tabs) are in Nullean.Cdp's [command reference](https://cdp.nullean.net/journeys/commands/).
+cookies, tabs) are in Nullean.Cdp's [command reference](https://cdp.nullean.net/journeys/commands/).
 `screenshot` and `network har stop` write into the journey's [artifacts folder](#screenshots-and-har-files).
+
+## Asserting on a page's JavaScript
+
+`eval` records the value of a JavaScript expression as JSON, so what a page's own API returns can be pinned like anything
+else a journey reads. `wait --fn` waits until an expression is truthy, which is how a journey waits for an API that
+becomes ready after load:
+
+```text
+open index.html
+wait --fn "window.pagefind && window.pagefind.search"
+eval "window.pagefind.search('rust').then(r => r.results.length)"
+eval "window.pagefind.search('rust').then(r => r.results.map(x => x.url))"
+```
+
+```text
+## eval "window.pagefind.search('rust').then(r => r.results.length)"
+url: {origin}/index.html
+> 3
+```
+
+A promise is awaited, `undefined` is recorded as `undefined`, and a result is compared as text like any other read.
+`wait --fn` records nothing, and an expression that throws fails the step, so guard it (`window.x && window.x.y`).
 
 ## The transcript
 

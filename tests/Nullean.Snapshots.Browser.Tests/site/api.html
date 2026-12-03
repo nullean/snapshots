@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fixture API</title></head>
+<body>
+<main>
+  <h1>Fixture API</h1>
+  <p>A page whose behaviour is only visible through its JavaScript API, which becomes ready a moment after load.</p>
+</main>
+<script>
+  const products = ['Red lamp', 'Blue lamp', 'Green chair'];
+  // Like a search library that loads its index first: window.shop does not exist until it is ready.
+  setTimeout(() => {
+    window.shop = {
+      search: (term) => Promise.resolve(products.filter(name => name.toLowerCase().includes(term.toLowerCase()))),
+      count: () => products.length,
+    };
+  }, 150);
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# @tags shop
+# eval records a JavaScript expression's value as JSON; wait --fn waits until one is truthy. The page's API is not there
+# at load, so the wait is what makes the evals below deterministic.
+open api.html
+wait --fn "window.shop && window.shop.count() === 3"
+eval "window.shop.count()"
+eval "window.shop.search('lamp')"
+eval "window.shop.search('chair').then(r => r.length)"
+eval "window.shop.search('nothing')"
+eval "undefined"

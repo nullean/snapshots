@@ -368,6 +368,13 @@ its verified file by the prefix swap. Half-written `*.tmp` files are ignored.
 - **Journeys on Playwright and Synthetics are documented, not owned here.** The npm package `@nullean/journeys` lives in
   nullean/cdp; its Playwright snapshot trees differ from Nullean.Cdp's, so a transcript is only ever compared from the .NET
   run.
+- **`eval` and `wait --fn` are Nullean.Cdp's, not this repository's (#84).** Journey steps are parsed and run by
+  Nullean.Cdp.Journeys, whose command types are fixed, so a step cannot be added here without forking the parser or
+  breaking `ToAgentBrowserBatch` replay. They shipped in Nullean.Cdp 0.14.0 (nullean/cdp#70) and this repository took the
+  pin. `eval` is a checkpoint, so its result is a transcript section like any read (`> ` quoted JSON, `undefined` when there
+  is none, a promise awaited); the value is compared as text, so a result that is not stable has to be reduced in the
+  expression itself (`.map(x => x.url)`, `.length`). `wait --fn` is not a read and leaves no section. The fixture is
+  `site/api.html`, a page whose API exists only after a delay, which is what the `wait --fn` is for.
 
 ## File system access
 
