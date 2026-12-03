@@ -167,6 +167,8 @@ Content-Type: application/json
 | `@expect body not contains "Exception"` | the body, as text, does not contain it; `body contains`, `body matches` and `body not matches` likewise |
 | `@expect transport refused` | the connection is refused or reset, or the TLS handshake fails; any response fails it |
 
+| `@expect-if status 401 then header www-authenticate ~ bearer` | the response does not meet the condition, or it meets it and the expectation holds too |
+
 A value is the rest of the line, or a JSON string (`"two words"`) when it has leading spaces or quotes. A JSONPath may
 use `[*]` and `.*` to select every element or property value. A failure names the request, the directive's line and what
 the response had; the response itself stays in the transcript:
@@ -175,6 +177,31 @@ the response had; the response itself stays in the transcript:
 Request stopped at http/tools.http:2: POST {{host}}/docs/_mcp
 @expect json $.result.tools[*].name contains "search_docs" failed: $.result.tools[*].name selected "ask_docs", "find_docs"
 ```
+
+### An expectation that depends on the response
+
+`@expect-if <condition> then <expectation>` is for what must be true only of some responses, such as "a 401 must say how to
+authenticate", which a plain `@expect` cannot state without failing the other responses of an `@each` matrix or a
+request whose status varies:
+
+```text
+# @expect-if status 401 then header www-authenticate ~ bearer
+# @expect-if status 2xx then json $.items[*].id matches "^[0-9]+$"
+GET {{host}}/api/orders
+```
+
+Both halves are written as an `@expect` argument (`status`, `header`, `json` and `body`, each with `not`). When the
+condition does not hold of the response, the directive passes and the expectation is not looked at; a response that meets
+the condition and not the expectation fails, naming both:
+
+```text
+@expect-if status 401 then header www-authenticate ~ bearer failed: the condition 'status 401' holds, but the response had no www-authenticate header
+```
+
+The split is at the first `then` that is a word of its own outside a JSON string, so quote a condition value that
+contains the word (`body contains "first then second" then status 200`). `transport refused` cannot be either half, since
+a refused request has no response to test. An `@expect-if` counts as an `@expect` for `@known-fault`, `@continue-on-failure`
+and `@each`.
 
 `transport refused` stands alone on its request, and a refused request has no response, so it has no section in the
 transcript. Plaintext HTTP on a TLS-only port, or a TLS version the server must not speak, are what it is for. A name that
