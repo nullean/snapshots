@@ -171,7 +171,7 @@ snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 
 The command goes after `--`. It writes received files for `snap review`, never accepts and never writes the run manifest.
 Exit codes: 0 matches, 1 differs, 2 usage. The program's own exit code is pinned, not a failure.
 The program does not inherit the environment (`--inherit-env` opts in), secret-named `--env` values and `--redact-env NAME` values are
-redacted from the output, and `--max-output` caps each stream; see [keeping secrets out](../formats/process.md#keeping-secrets-out).
+redacted from the output, `--max-output` caps each stream, and `--allow-command` (repeatable) limits which programs may start; see [keeping secrets out](../formats/process.md#keeping-secrets-out).
 
 These commands are the only ones that do more than read and write files.
 
