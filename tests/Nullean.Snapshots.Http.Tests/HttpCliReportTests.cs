@@ -114,7 +114,7 @@ public class HttpCliReportTests
 		cases.Select(Case).Should().Equal("http/shop|GET {{host}}/a", "http/shop|GET {{host}}/b", "http/shop|GET {{host}}/c");
 		var failed = cases[1].Element("failure")!;
 		failed.Attribute("message")!.Value.Should().Be("GET {{host}}/b");
-		failed.Value.Should().Be($"http/shop.http:5: GET {{{{host}}}}/b\n{Failing}".ReplaceLineEndings());
+		failed.Value.Should().Be($"http/shop.http:5: GET {{{{host}}}}/b\n{Failing}".ReplaceLineEndings("\n"));
 		cases[2].Element("skipped")!.Attribute("message")!.Value.Should().Be("not run: stopped at line 5");
 		run.Report().Attribute("failures")!.Value.Should().Be("1");
 		run.Report().Attribute("skipped")!.Value.Should().Be("1");
