@@ -97,9 +97,10 @@ internal static class GitHubActionsReport
 
 	/// <summary>
 	/// The summary: one line of totals, one line for what was skipped, the checks that ran (every one when there are few, the
-	/// failures when there are many), and each failure with its step, error, facts and rerun command.
+	/// failures when there are many), and each failure with its step, error, facts and rerun command. <paramref name="details"/>,
+	/// when there is any, follows the totals as a text block: what a run measured that a pass or fail does not say.
 	/// </summary>
-	internal static string Summary(ReportSpec spec, string? target, IReadOnlyList<CheckResult> results)
+	internal static string Summary(ReportSpec spec, string? target, IReadOnlyList<CheckResult> results, string? details = null)
 	{
 		var passed = results.Count(r => r.Passed);
 		var failed = results.Where(r => r.Failed).ToList();
@@ -111,6 +112,8 @@ internal static class GitHubActionsReport
 			CultureInfo.InvariantCulture,
 			$"✅ **{passed} passed**{(flaky.Count > 0 ? $" (⚠️ {flaky.Count} flaky)" : "")} · {(failed.Count > 0 ? $"❌ **{failed.Count} failed**" : "0 failed")} · ⊘ {skipped.Count} skipped"
 		);
+		if (details is { Length: > 0 })
+			_ = text.AppendLine().AppendLine("```text").AppendLine(details.Replace("```", "'''", StringComparison.Ordinal).TrimEnd()).AppendLine("```");
 		if (skipped.Count > 0)
 			_ = text.AppendLine().AppendLine(SkippedLine(skipped));
 

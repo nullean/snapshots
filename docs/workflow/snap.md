@@ -155,7 +155,7 @@ a failure.
 
 `--junit <file>` writes a JUnit report with a test case per request and per `@each` case, and in a GitHub Actions job (or with
 `--github-actions`) a failed request is an error annotation on the `.http` file at the line of its `@expect`; see
-[reporting in CI](ci.md#reporting-in-ci).
+[reporting in CI](ci.md#reporting-in-ci). `snap http compare`, `snap http load` and `snap process run` take the same two options.
 
 `snap http load` offers load to the service the same files call, and is described [below](#load-over-http-files).
 

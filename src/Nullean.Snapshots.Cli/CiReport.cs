@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using Nullean.HttpFileParser;
+using Nullean.Snapshots.Differences;
 using Nullean.Snapshots.Http;
 using Nullean.Snapshots.Reporting;
 
@@ -34,7 +35,7 @@ internal sealed class CiReport(
 	public void Add(IEnumerable<CheckResult> results) => _results.AddRange(results);
 
 	/// <summary>Writes the reports and returns the exit code: <paramref name="exit"/>, or <see cref="ExitCode.Io"/> when the JUnit file could not be written.</summary>
-	public int Finish(int exit, string? target = null)
+	public int Finish(int exit, string? target = null, string? details = null)
 	{
 		if (junit is not null)
 		{
@@ -53,7 +54,7 @@ internal sealed class CiReport(
 			return exit;
 		foreach (var line in GitHubActionsReport.Annotations(spec, _results, getVariable("GITHUB_WORKSPACE")))
 			output.WriteLine(line);
-		StepSummaryFile.Append(fileSystem, getVariable("GITHUB_STEP_SUMMARY"), GitHubActionsReport.Summary(spec, target, _results));
+		StepSummaryFile.Append(fileSystem, getVariable("GITHUB_STEP_SUMMARY"), GitHubActionsReport.Summary(spec, target, _results, details));
 		return exit;
 	}
 }
@@ -62,6 +63,10 @@ internal sealed class CiReport(
 internal static class HttpChecks
 {
 	public static ReportSpec Spec { get; } = new("Requests", "Request", "requests");
+
+	public static ReportSpec CompareSpec { get; } = new("Comparisons", "Comparison", "comparisons");
+
+	public static ReportSpec ProcessSpec { get; } = new("Processes", "Process", "processes");
 
 	/// <summary>The name of a file's check group: its path relative to the root, without <c>.http</c>.</summary>
 	public static string ClassName(string display) => display.EndsWith(".http", StringComparison.OrdinalIgnoreCase) ? display[..^".http".Length] : display;
@@ -137,9 +142,71 @@ internal static class HttpChecks
 				}
 		);
 
-	/// <summary>A failed <c>run</c> case for a file that could not be read.</summary>
-	public static CheckResult NotRead(string display, string full, string message) =>
-		Make(display, full, "run", CheckStatus.Failed, TimeSpan.Zero) with { Problem = new CheckProblem("did not run", message, message) };
+	/// <summary>A failed case for a file that could not be read, or whose rules could not be used.</summary>
+	public static CheckResult NotRead(string display, string full, string message, string name = "run") =>
+		Make(display, full, name, CheckStatus.Failed, TimeSpan.Zero) with { Problem = new CheckProblem("did not run", message, message) };
+
+	/// <summary>
+	/// A comparison of one file against two sites: one <c>compare</c> case, failed when something differs that no rule expects (or a rule
+	/// is stale, or a request stopped a run). Stale rules also warn at their own line of the <c>.differences</c> file, which is where
+	/// they are fixed.
+	/// </summary>
+	public static CheckResult Compare(string display, string full, SiteComparisonResult result, TimeSpan elapsed)
+	{
+		var check = Make(display, full, "compare", result.Passed ? CheckStatus.Passed : CheckStatus.Failed, elapsed);
+		var stale = result.Pruned == 0
+			? result
+				.Application
+				.Stale
+				.Select(rule => new CheckWarning("Stale rule", $"This rule no longer explains a difference: {rule.Text}", rule.Where.File, rule.Where.Line))
+			: [];
+		var message = result.FailureMessage ?? "The target differs from the baseline.";
+		return check with { Problem = result.Passed ? null : new CheckProblem("differs from the baseline", message, message), Warnings = [.. stale], };
+	}
+
+	/// <summary>
+	/// A load run: one case per file and request, its time the total of its requests, failed when any of them failed (at the line of the
+	/// first failure). Shed arrivals and error statuses are what a load run measures, so they are not failures.
+	/// </summary>
+	public static IEnumerable<CheckResult> Load(HttpLoadResult load, Func<string, string> display)
+	{
+		foreach (var group in load.Requests.GroupBy(r => (r.File, r.Request)))
+		{
+			var name = display(group.Key.File);
+			var elapsed = TimeSpan.FromTicks(group.Sum(r => r.Elapsed.Ticks));
+			var failures = group.Where(r => r.Failed).ToList();
+			var check = Make(name, group.Key.File, group.Key.Request, failures.Count == 0 ? CheckStatus.Passed : CheckStatus.Failed, elapsed);
+			if (failures.Count == 0)
+			{
+				yield return check;
+				continue;
+			}
+
+			var first = failures[0];
+			// The error names the request, which the problem's command already does.
+			var error = first.Error!.StartsWith($"{group.Key.Request}: ", StringComparison.Ordinal)
+				? first.Error[(group.Key.Request.Length + 2)..]
+				: first.Error;
+			var message = failures.Count == 1 ? error : $"{error}\n({failures.Count} of {group.Count()} requests failed)";
+			yield return check with
+			{
+				Problem = new CheckProblem(group.Key.Request, $"{name}:{first.Line}: {message}", message) { Command = group.Key.Request, Line = first.Line },
+			};
+		}
+	}
+
+	/// <summary>A <c>snap process run</c> result as one case named by the snapshot's key, at the <c>--snapshot</c> path; failed when the result differs from the verified one.</summary>
+	public static CheckResult Process(string display, string full, SnapshotResult compared, TimeSpan elapsed)
+	{
+		var key = string.IsNullOrEmpty(compared.Key) ? ClassName(display) : compared.Key;
+		var check = new CheckResult("process", key, compared.Passed ? CheckStatus.Passed : CheckStatus.Failed, elapsed)
+		{
+			File = display,
+			AnnotationPath = full
+		};
+		var message = compared.FailureMessage ?? "The result differs from the snapshot.";
+		return compared.Passed ? check : check with { Problem = new CheckProblem("differs from the snapshot", message, message) };
+	}
 
 	private static CheckResult Failed(string display, string full, string name, int line, string message, TimeSpan elapsed) =>
 		Make(display, full, name, CheckStatus.Failed, elapsed) with

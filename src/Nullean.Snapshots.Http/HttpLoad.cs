@@ -38,6 +38,9 @@ public sealed record HttpLoadRequest(int Arrival, string File, string Request, i
 {
 	/// <summary>Whether the request failed. An error status such as 500 is a response, not a failure.</summary>
 	public bool Failed => Error is not null;
+
+	/// <summary>The line of the <c>.http</c> file the failure is at, for reports; <see langword="null"/> when the request did not fail.</summary>
+	internal int? Line { get; init; }
 }
 
 /// <summary>An arrival that found the concurrency limit reached and was dropped.</summary>
@@ -219,11 +222,14 @@ public static class HttpLoad
 						var message = $"{heading}: {failure.Message}";
 						var at = result.Exchanges.ToList().FindLastIndex(e => e.Request == failure.Request && e.Case == failure.Case);
 						if (at >= 0 && requests[at].Error is null)
-							requests[at] = requests[at] with { Error = message };
+							requests[at] = requests[at] with { Error = message, Line = failure.Line };
 						else
 						{
 							// No exchange: the time the run spent beyond the requests that did complete is the first failing one's.
-							requests.Add(new HttpLoadRequest(arrival, files[index], heading, null, spent < TimeSpan.Zero ? TimeSpan.Zero : spent, message));
+							requests.Add(new HttpLoadRequest(arrival, files[index], heading, null, spent < TimeSpan.Zero ? TimeSpan.Zero : spent, message)
+							{
+								Line = failure.Line
+							});
 							spent = TimeSpan.Zero;
 						}
 					}

@@ -35,7 +35,9 @@ internal sealed class ProcessCli(
 		CancellationToken cancellationToken,
 		bool inheritEnvironment = false,
 		IReadOnlyList<string>? redactEnvironment = null,
-		int maxOutput = 1_000_000
+		int maxOutput = 1_000_000,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		if (command.Count == 0)
@@ -103,6 +105,7 @@ internal sealed class ProcessCli(
 			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
 		);
 		var file = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, snapshot));
+		var started = System.Diagnostics.Stopwatch.GetTimestamp();
 		var result = await run(
 			new ProcessCommand(command[0], [.. command.Skip(1)])
 			{
@@ -115,6 +118,7 @@ internal sealed class ProcessCli(
 			},
 			cancellationToken
 		).ConfigureAwait(false);
+		var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
 		SnapshotResult compared;
 		try
 		{
@@ -126,16 +130,20 @@ internal sealed class ProcessCli(
 			return ExitCode.Usage;
 		}
 
+		// Redaction happened in the result the snapshot was rendered from, so what is reported is as redacted as what is printed.
+		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.ProcessSpec, "snap process run");
+		report.Add([HttpChecks.Process(fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/'), file, compared, elapsed)]);
+		var exit = ExitCode.Ok;
 		if (compared.Passed)
 			output.WriteLine($"ok   {compared.Key}");
 		else
 		{
 			output.WriteLine(compared.FailureMessage);
 			output.WriteLine();
-			return ExitCode.Pending;
+			exit = ExitCode.Pending;
 		}
 
-		return ExitCode.Ok;
+		return report.Finish(exit);
 	}
 }
 
@@ -163,6 +171,8 @@ internal sealed class ProcessCommands
 	/// <param name="inheritEnv">Give the program this process's whole environment. By default it gets only PATH, HOME, the temp folders and the locale, plus --env, so secrets in the environment are not visible to it.</param>
 	/// <param name="redactEnv">Replace the value of this environment variable of this process with &lt;redacted&gt; in the command line, stdout and stderr (repeatable). Values of variables named like secrets (token, secret, password, key, auth) passed with --env, or inherited with --inherit-env, are always redacted.</param>
 	/// <param name="maxOutput">The most characters kept of each of stdout and stderr. Default: 1000000.</param>
+	/// <param name="junit">Write a JUnit XML report here: one test case, failed when the result differs from the snapshot. It holds only what the snapshot shows, so redacted values stay redacted. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="githubActions">Print a GitHub Actions ::error annotation on the --snapshot file and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Run(
 		[Argument] string[] command,
 		string? snapshot = null,
@@ -173,7 +183,9 @@ internal sealed class ProcessCommands
 		string? root = null,
 		bool inheritEnv = false,
 		string[]? redactEnv = null,
-		int maxOutput = 1_000_000
+		int maxOutput = 1_000_000,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		var cli = new ProcessCli(
@@ -194,7 +206,9 @@ internal sealed class ProcessCommands
 			CancellationToken.None,
 			inheritEnv,
 			redactEnv,
-			maxOutput
+			maxOutput,
+			junit,
+			githubActions
 		).ConfigureAwait(false);
 	}
 }

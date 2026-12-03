@@ -1,4 +1,5 @@
 using System.IO.Abstractions.TestingHelpers;
+using System.Xml.Linq;
 using AwesomeAssertions;
 
 namespace Nullean.Snapshots.Cli.Tests;
@@ -147,5 +148,115 @@ public class ProcessCliTests
 			ExitCode.Usage
 		);
 		_err.ToString().Should().Contain("--max-output");
+	}
+
+	// Reporting to CI
+
+	private Dictionary<string, string?> Env { get; } = [];
+
+	private string JunitFile => _fs.Path.Combine(Root, "out", "junit.xml");
+
+	private Task<int> Report(
+		string[] command,
+		string? junit = null,
+		bool? githubActions = null,
+		string[]? redactEnv = null,
+		Func<ProcessCommand, CancellationToken, Task<ProcessResult>>? runner = null
+	) =>
+		new ProcessCli(
+			_fs,
+			Root,
+			_out,
+			_err,
+			runner ?? ((c, _) => Task.FromResult(new ProcessResult(c, 0, _stdout, string.Empty, false))),
+			k => Env.GetValueOrDefault(k)
+		).RunAsync(
+			command,
+			"tests/Acme.Tests/process/tls.process",
+			60,
+			null,
+			null,
+			null,
+			CancellationToken.None,
+			redactEnvironment: redactEnv,
+			junit: junit,
+			githubActions: githubActions
+		);
+
+	private void AcceptReceived()
+	{
+		var received = _fs.AllFiles.Single(f => f.EndsWith("tls.received.process", StringComparison.Ordinal));
+		_fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(Verified)!);
+		_fs.File.Move(received, Verified);
+	}
+
+	[Test]
+	public async Task AMatchingResultIsAPassedCaseAndSaysNothingToGitHubOutsideAJob()
+	{
+		await Report(["tool"]);
+		AcceptReceived();
+
+		var exit = await Report(["tool"], junit: "out/junit.xml");
+
+		exit.Should().Be(ExitCode.Ok);
+		var report = XDocument.Parse(_fs.File.ReadAllText(JunitFile)).Root!;
+		report.Attribute("name")!.Value.Should().Be("snap process run");
+		report.Attribute("tests")!.Value.Should().Be("1");
+		report.Attribute("failures")!.Value.Should().Be("0");
+		report.Element("testcase")!.Attribute("classname")!.Value.Should().Be("process");
+		_out.ToString().Should().NotContain("::");
+	}
+
+	[Test]
+	public async Task ADifferingResultIsAFailedCaseAndAnAnnotationOnTheSnapshotFile()
+	{
+		await Report(["tool"]);
+		AcceptReceived();
+		_stdout = "TLSv1.3\n";
+		(Env["GITHUB_ACTIONS"], Env["GITHUB_WORKSPACE"], Env["GITHUB_STEP_SUMMARY"]) = ("true", Root, _fs.Path.Combine(Root, "summary.md"));
+
+		var exit = await Report(["tool"], junit: "out/junit.xml");
+
+		exit.Should().Be(ExitCode.Pending);
+		var report = XDocument.Parse(_fs.File.ReadAllText(JunitFile)).Root!;
+		report.Attribute("failures")!.Value.Should().Be("1");
+		report.Element("testcase")!.Element("failure").Should().NotBeNull();
+		var annotation = _out.ToString().Split('\n').Single(l => l.StartsWith("::error", StringComparison.Ordinal));
+		annotation.Should().Contain("file=tests/Acme.Tests/process/tls.process").And.Contain("title=Process failed");
+		_fs.File.ReadAllText(_fs.Path.Combine(Root, "summary.md")).Should().Contain("### Processes").And.Contain("1 failed");
+	}
+
+	[Test]
+	public async Task AJunitFileThatCannotBeWrittenIsExitThreeAndNoGitHubActionsSwitchIsQuiet()
+	{
+		_fs.AddFile(_fs.Path.Combine(Root, "out"), new MockFileData("a file where the folder should be"));
+		Env["GITHUB_ACTIONS"] = "true";
+
+		var exit = await Report(["tool"], junit: "out/junit.xml", githubActions: false);
+
+		exit.Should().Be(ExitCode.Io);
+		_out.ToString().Should().NotContain("::");
+	}
+
+	[Test]
+	public async Task ASecretRedactedInTheResultIsInNoReport()
+	{
+		if (OperatingSystem.IsWindows())
+			return;
+		const string secret = "hunter2-s3cr3t";
+		Env["MYSECRET"] = secret;
+		Env["GITHUB_ACTIONS"] = "true";
+		Env["GITHUB_WORKSPACE"] = Root;
+		Env["GITHUB_STEP_SUMMARY"] = _fs.Path.Combine(Root, "summary.md");
+
+		// A verified result that the secret-printing command will differ from, so the failure and its diff are in every report.
+		await Report(["sh", "-c", "echo fine"], runner: ProcessSnapshot.RunAsync);
+		AcceptReceived();
+		var exit = await Report(["sh", "-c", $"echo {secret}"], junit: "out/junit.xml", redactEnv: ["MYSECRET"], runner: ProcessSnapshot.RunAsync);
+
+		exit.Should().Be(ExitCode.Pending);
+		var reports = new[] { _fs.File.ReadAllText(JunitFile), _out.ToString(), _err.ToString(), _fs.File.ReadAllText(_fs.Path.Combine(Root, "summary.md")) };
+		reports[0].Should().Contain("<failure").And.Contain("redacted");
+		reports.Should().OnlyContain(r => !r.Contains(secret, StringComparison.Ordinal));
 	}
 }

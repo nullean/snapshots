@@ -78,3 +78,7 @@ snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 
 `--cwd`, `--env name=value` (repeatable), `--inherit-env`, `--redact-env NAME` (repeatable), `--max-output` and `--variant` (`{name}.{variant}.verified.process`) are the other options. Like
 `snap http run` it writes a received file for `snap review`, never accepts, and never writes the run manifest. Exit codes:
 0 matches, 1 differs or is new, 2 usage. To reduce the output, run a wrapper script that prints the summary.
+
+`--junit <file>` writes a JUnit report with one case, failed when the result differs from the snapshot, and in a GitHub Actions job (or
+with `--github-actions`) a difference is an error annotation on the `--snapshot` file. The report holds only what the snapshot shows, so
+redacted values stay redacted; see [reporting in CI](../workflow/ci.md#reporting-in-ci).
