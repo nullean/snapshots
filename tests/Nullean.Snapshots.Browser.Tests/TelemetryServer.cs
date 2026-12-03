@@ -1,6 +1,6 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Nullean.Snapshots.TestHosting;
 
 namespace Nullean.Snapshots.Browser.Tests;
 
@@ -41,75 +41,37 @@ internal sealed class TelemetryServer : IAsyncDisposable
 		}, 300);
 		""";
 
-	private readonly HttpListener _listener = new();
-	private readonly Task _serving;
+	private readonly LoopbackHost _host;
 
 	public TelemetryServer()
 	{
-		// localhost, not 127.0.0.1: HttpListener on Windows needs no URL reservation for it.
-		Url = $"http://localhost:{FreePort()}/";
-		_listener.Prefixes.Add(Url);
-		_listener.Start();
-		_serving = Task.Run(ServeAsync);
+		_host = new LoopbackHost(HandleAsync);
+		Url = $"http://localhost:{_host.Port}/";
 	}
 
 	public string Url { get; }
 
-	private async Task ServeAsync()
+	private static async Task HandleAsync(HttpContext context)
 	{
-		while (_listener.IsListening)
+		var response = context.Response;
+		var path = context.Request.Path.Value ?? "/";
+		if (path == "/_api/v1/o/l")
 		{
-			HttpListenerContext context;
-			try
-			{
-				context = await _listener.GetContextAsync();
-			}
-			catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException)
-			{
-				return;
-			}
-
-			_ = Task.Run(async () =>
-			{
-				var response = context.Response;
-				try
-				{
-					var path = context.Request.Url!.AbsolutePath;
-					if (path == "/_api/v1/o/l")
-					{
-						await context.Request.InputStream.CopyToAsync(Stream.Null);
-						response.StatusCode = 200;
-					}
-					else if (path.StartsWith("/assets/chunk-instrumentation-", StringComparison.Ordinal))
-					{
-						response.ContentType = "text/javascript";
-						await response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(Chunk));
-					}
-					else
-					{
-						// Every other path is the page: the link swaps the content and the URL, so a reload still finds it.
-						response.ContentType = "text/html; charset=utf-8";
-						await response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(Page));
-					}
-
-					response.Close();
-				}
-				catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException) { }
-			});
+			await context.Request.Body.CopyToAsync(Stream.Null);
+			response.StatusCode = 200;
+		}
+		else if (path.StartsWith("/assets/chunk-instrumentation-", StringComparison.Ordinal))
+		{
+			response.ContentType = "text/javascript";
+			await response.Body.WriteAsync(Encoding.UTF8.GetBytes(Chunk));
+		}
+		else
+		{
+			// Every other path is the page: the link swaps the content and the URL, so a reload still finds it.
+			response.ContentType = "text/html; charset=utf-8";
+			await response.Body.WriteAsync(Encoding.UTF8.GetBytes(Page));
 		}
 	}
 
-	private static int FreePort()
-	{
-		using var probe = new TcpListener(IPAddress.Loopback, 0);
-		probe.Start();
-		return ((IPEndPoint)probe.LocalEndpoint).Port;
-	}
-
-	public async ValueTask DisposeAsync()
-	{
-		_listener.Stop();
-		_listener.Close();
-		await _serving;
-	}
+	public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

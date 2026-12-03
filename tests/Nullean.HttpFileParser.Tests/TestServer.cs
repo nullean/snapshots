@@ -1,10 +1,7 @@
 using System.IO.Compression;
 using System.Text;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using Nullean.Snapshots.TestHosting;
 
 namespace Nullean.HttpFileParser.Tests;
 
@@ -17,17 +14,12 @@ internal sealed class TestServer : IAsyncDisposable
 {
 	public const string Token = "tok-0123456789";
 
-	private readonly WebApplication _app;
+	private readonly LoopbackHost _host;
 
 	public TestServer()
 	{
-		var builder = WebApplication.CreateSlimBuilder();
-		builder.Logging.ClearProviders();
-		builder.WebHost.UseUrls("http://127.0.0.1:0");
-		_app = builder.Build();
-		_app.Run(HandleAsync);
-		_app.Start();
-		Port = new Uri(_app.Urls.First()).Port;
+		_host = new LoopbackHost(HandleAsync);
+		Port = _host.Port;
 	}
 
 	public int Port { get; }
@@ -142,15 +134,5 @@ internal sealed class TestServer : IAsyncDisposable
 		return response.Body.WriteAsync(bytes).AsTask();
 	}
 
-	public async ValueTask DisposeAsync()
-	{
-		// A request still in flight (a test that stopped waiting for /slow) must not hold the teardown for the default 30 s.
-		using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-		try
-		{
-			await _app.StopAsync(grace.Token);
-		}
-		catch (OperationCanceledException) { }
-		await _app.DisposeAsync();
-	}
+	public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwesomeAssertions;
+using Microsoft.AspNetCore.Http;
+using Nullean.Snapshots.TestHosting;
 
 namespace Nullean.Snapshots.Http.Tests;
 
@@ -12,80 +14,69 @@ public class AuthProxyTests
 	/// <summary>An upstream answering <c>/echo</c> with the received headers, one per line, and <c>/gzip</c> with a gzipped body and its own framing headers.</summary>
 	private sealed class Upstream : IDisposable
 	{
-		private readonly HttpListener _listener = new();
-		public int Port { get; }
-		public List<string> Received { get; } = [];
-		public string Body { get; private set; } = "";
+		private readonly LoopbackHost _host;
+		private readonly object _gate = new();
+		private List<string> _received = [];
+		private string _body = "";
 
 		public Upstream()
 		{
-			for (var attempt = 1; ; attempt++)
+			_host = new LoopbackHost(HandleAsync);
+			Port = _host.Port;
+		}
+
+		public int Port { get; }
+
+		/// <summary>The headers of the last request, as <c>Name: value</c>.</summary>
+		public List<string> Received
+		{
+			get
 			{
-				var port = TestServer.FreePort();
-				var listener = new HttpListener();
-				listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-				try
-				{
-					listener.Start();
-				}
-				catch (HttpListenerException) when (attempt < 10)
-				{
-					listener.Close();
-					continue;
-				}
-				_listener = listener;
-				Port = port;
-				break;
+				lock (_gate)
+					return _received;
 			}
-			_ = Task.Run(Loop);
+		}
+
+		public string Body
+		{
+			get
+			{
+				lock (_gate)
+					return _body;
+			}
 		}
 
 		public Uri Address => new($"http://127.0.0.1:{Port}/");
 
-		private async Task Loop()
+		private async Task HandleAsync(HttpContext context)
 		{
-			while (true)
+			var request = context.Request;
+			var response = context.Response;
+			var received = request.Headers.SelectMany(h => h.Value.Select(v => $"{h.Key}: {v}")).ToList();
+			using var reader = new StreamReader(request.Body);
+			var body = await reader.ReadToEndAsync();
+			lock (_gate)
 			{
-				HttpListenerContext context;
-				try
-				{
-					context = await _listener.GetContextAsync();
-				}
-				catch (Exception)
-				{
-					return;
-				}
-				var request = context.Request;
-				var response = context.Response;
-				Received.Clear();
-				foreach (var name in request.Headers.AllKeys)
-					foreach (var value in request.Headers.GetValues(name!)!)
-						Received.Add($"{name}: {value}");
-				using (var reader = new StreamReader(request.InputStream))
-					Body = reader.ReadToEnd();
-				if (request.Url!.AbsolutePath == "/gzip")
-				{
-					using var compressed = new MemoryStream();
-					using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, true))
-						gzip.Write(Encoding.UTF8.GetBytes(new string('a', 5000)));
-					var bytes = compressed.ToArray();
-					response.ContentType = "text/plain";
-					response.AddHeader("Content-Encoding", "gzip");
-					response.ContentLength64 = bytes.Length;
-					response.OutputStream.Write(bytes);
-				}
-				else
-				{
-					var bytes = Encoding.UTF8.GetBytes(string.Join("\n", Received));
-					response.ContentType = "text/plain";
-					response.ContentLength64 = bytes.Length;
-					response.OutputStream.Write(bytes);
-				}
-				response.Close();
+				_received = received;
+				_body = body;
 			}
+			byte[] bytes;
+			if (request.Path.Value == "/gzip")
+			{
+				using var compressed = new MemoryStream();
+				using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, true))
+					gzip.Write(Encoding.UTF8.GetBytes(new string('a', 5000)));
+				bytes = compressed.ToArray();
+				response.Headers.ContentEncoding = "gzip";
+			}
+			else
+				bytes = Encoding.UTF8.GetBytes(string.Join("\n", received));
+			response.ContentType = "text/plain";
+			response.ContentLength = bytes.Length;
+			await response.Body.WriteAsync(bytes);
 		}
 
-		public void Dispose() => _listener.Close();
+		public void Dispose() => _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
 	}
 
 	private static HttpClient Plain() => new(new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None });

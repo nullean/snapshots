@@ -1,12 +1,8 @@
 using System.IO.Compression;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using Nullean.Snapshots.TestHosting;
 
 namespace Nullean.Snapshots.Http.Tests;
 
@@ -28,7 +24,7 @@ internal sealed class TestServer : IAsyncDisposable
 	/// <summary>One server for the whole test process, started on first use.</summary>
 	public static TestServer Shared => SharedServer.Value;
 
-	private readonly WebApplication _app;
+	private readonly LoopbackHost _host;
 
 	/// <summary>The preview of a site: <c>/api/catalog</c> has another value, and an extra property.</summary>
 	private readonly bool _preview;
@@ -40,13 +36,8 @@ internal sealed class TestServer : IAsyncDisposable
 	public TestServer(bool preview = false)
 	{
 		_preview = preview;
-		var builder = WebApplication.CreateSlimBuilder();
-		builder.Logging.ClearProviders();
-		builder.WebHost.UseUrls("http://127.0.0.1:0");
-		_app = builder.Build();
-		_app.Run(HandleAsync);
-		_app.Start();
-		Port = new Uri(_app.Urls.First()).Port;
+		_host = new LoopbackHost(HandleAsync);
+		Port = _host.Port;
 	}
 
 	public int Port { get; }
@@ -63,16 +54,6 @@ internal sealed class TestServer : IAsyncDisposable
 	/// (A bound socket that never listens does not do: macOS drops the connection and the connect times out.)
 	/// </summary>
 	public const int RefusedPort = 1;
-
-	/// <remarks>Released at once: another process can take it before the caller binds it. Prefer a server that binds port 0 itself.</remarks>
-	public static int FreePort()
-	{
-		var socket = new TcpListener(IPAddress.Loopback, 0);
-		socket.Start();
-		var port = ((IPEndPoint)socket.LocalEndpoint).Port;
-		socket.Stop();
-		return port;
-	}
 
 	private async Task HandleAsync(HttpContext context)
 	{
@@ -174,14 +155,5 @@ internal sealed class TestServer : IAsyncDisposable
 		return response.Body.WriteAsync(bytes).AsTask();
 	}
 
-	public async ValueTask DisposeAsync()
-	{
-		using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-		try
-		{
-			await _app.StopAsync(grace.Token);
-		}
-		catch (OperationCanceledException) { }
-		await _app.DisposeAsync();
-	}
+	public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

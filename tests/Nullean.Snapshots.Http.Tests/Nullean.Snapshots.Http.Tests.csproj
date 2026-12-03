@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Compile Include="../Nullean.Snapshots.Tests/TestProject.cs" Link="TestProject.cs" />
+    <Compile Include="../Shared/LoopbackHost.cs" Link="LoopbackHost.cs" />
   </ItemGroup>
 
   <Import Project="../../src/Nullean.Snapshots/buildTransitive/Nullean.Snapshots.targets" />
