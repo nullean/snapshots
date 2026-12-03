@@ -194,7 +194,15 @@ internal sealed class TestServer : IAsyncDisposable
 	{
 		_stop.Cancel();
 		_listener.Stop();
-		_listener.Close();
+		try
+		{
+			_listener.Close();
+		}
+		catch (HttpListenerException)
+		{
+			// Close removes the endpoint by binding it once more. A parallel test project can have taken the freed port by
+			// then ("Address already in use"); the listener is stopped, so there is nothing left to release.
+		}
 		try
 		{
 			await _loop;
