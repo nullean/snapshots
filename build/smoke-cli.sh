@@ -24,6 +24,10 @@ printf 'a\nB\n' > "$received/Rendering/HtmlTests/RendersTable.received.txt"
 printf 'new\n' > "$received/Rendering/HtmlTests/RendersList.received.txt"
 printf 'drop\n' > "$received/Rendering/HtmlTests/Dropped.received.txt"
 printf 'old\n' > "$verified/Rendering/HtmlTests/Gone.verified.txt"
+# 'snap orphans' leaves out a verified file written after the recorded run began, since that run cannot have left it
+# unused. This one has to predate the manifest's run start below, whatever day the script runs: without an old
+# timestamp it is "written now", which is later than that fixed start once the day has passed, and it is no orphan.
+touch -t 200001010000 "$verified/Rendering/HtmlTests/Gone.verified.txt"
 printf '# verified files touched by the test run that started 2026-11-03T15:00:00Z\nRendering/HtmlTests/RendersTable.verified.txt\nRendering/HtmlTests/RendersList.verified.txt\n' > "$received/.snapshots-manifest"
 
 fail() { echo "SMOKE FAILED: $*" >&2; exit 1; }
