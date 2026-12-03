@@ -8,6 +8,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Kestrel for the test server: it binds its own port, which a picked-then-released port cannot. Test-only. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Shared/LoopbackHost.cs" Link="LoopbackHost.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="Examples/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

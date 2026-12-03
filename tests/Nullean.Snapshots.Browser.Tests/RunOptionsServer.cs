@@ -1,6 +1,6 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Nullean.Snapshots.TestHosting;
 
 namespace Nullean.Snapshots.Browser.Tests;
 
@@ -16,18 +16,15 @@ internal sealed class RunOptionsServer : IAsyncDisposable
 		<button id="save" onclick="fetch('/save', { method: 'POST', body: 'x' })">Save</button>
 		""";
 
-	private readonly HttpListener _listener = new();
-	private readonly Task _serving;
+	private readonly LoopbackHost _host;
 	private readonly List<string> _userAgents = [];
 	private readonly List<string> _runHeaders = [];
 	private readonly List<string> _methods = [];
 
 	public RunOptionsServer()
 	{
-		Url = $"http://localhost:{FreePort()}/";
-		_listener.Prefixes.Add(Url);
-		_listener.Start();
-		_serving = Task.Run(ServeAsync);
+		_host = new LoopbackHost(HandleAsync);
+		Url = $"http://localhost:{_host.Port}/";
 	}
 
 	public string Url { get; }
@@ -42,31 +39,13 @@ internal sealed class RunOptionsServer : IAsyncDisposable
 			return [.. list];
 	}
 
-	private async Task ServeAsync()
+	private async Task HandleAsync(HttpContext context)
 	{
-		while (_listener.IsListening)
-		{
-			HttpListenerContext context;
-			try
-			{
-				context = await _listener.GetContextAsync();
-			}
-			catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException or ArgumentException)
-			{
-				return;
-			}
-
-			Record(_userAgents, context.Request.UserAgent ?? "");
-			Record(_runHeaders, context.Request.Headers["X-Run"] ?? "");
-			Record(_methods, context.Request.HttpMethod + " " + context.Request.Url!.AbsolutePath);
-			try
-			{
-				context.Response.ContentType = "text/html; charset=utf-8";
-				await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(Page));
-				context.Response.Close();
-			}
-			catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException) { }
-		}
+		Record(_userAgents, context.Request.Headers.UserAgent.ToString());
+		Record(_runHeaders, context.Request.Headers["X-Run"].ToString());
+		Record(_methods, context.Request.Method + " " + context.Request.Path.Value);
+		context.Response.ContentType = "text/html; charset=utf-8";
+		await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(Page));
 	}
 
 	private static void Record(List<string> list, string value)
@@ -75,17 +54,5 @@ internal sealed class RunOptionsServer : IAsyncDisposable
 			list.Add(value);
 	}
 
-	private static int FreePort()
-	{
-		using var probe = new TcpListener(IPAddress.Loopback, 0);
-		probe.Start();
-		return ((IPEndPoint)probe.LocalEndpoint).Port;
-	}
-
-	public async ValueTask DisposeAsync()
-	{
-		_listener.Stop();
-		_listener.Close();
-		await _serving;
-	}
+	public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

@@ -16,7 +16,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Kestrel for the test servers, which bind their own port. Test-only. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="../Nullean.Snapshots.Tests/TestProject.cs" Link="TestProject.cs" />
+    <Compile Include="../Shared/LoopbackHost.cs" Link="LoopbackHost.cs" />
   </ItemGroup>
 
   <Import Project="../../src/Nullean.Snapshots/buildTransitive/Nullean.Snapshots.targets" />
