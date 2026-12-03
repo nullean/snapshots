@@ -1233,3 +1233,10 @@ two sites. This change is the rules and what reads them; running the two sites i
   are not found, and the docs say so. `MaxOutput` defaults to 1,000,000 characters per stream; the stream is drained, not buffered, and when it is cut the last `longest secret - 1` characters are
   dropped before redaction so a secret straddling the limit leaves no prefix. Not done: an executable allow-list (`--allow-command`), which belongs with the `--allow` scope of #127
   so there is one model, and bounding the failure message printed in CI.
+
+## Tolerated differences
+
+- **A format can call a difference too small to fail.** `SnapshotComparison.Tolerated` is false by default, so every existing format still fails on any difference. The first user is `Nullean.Snapshots.Relevance`: rankings against a live index move for reasons that are not a code change, and a person should not have to accept each move to keep a build green.
+- **A tolerated difference still writes the received file.** The assertion passes, `snap review` lists the file, and accepting it moves the verified file as usual. Silently passing would hide the drift; failing would make the ratchet unusable against live data.
+- **The note is on the result, not in an exception.** `SnapshotResult.Note` carries the same text a failure message would, and the AwesomeAssertions package writes it to the console, which a test runner captures as test output. It is an `init` property on both records, so the change adds API and breaks no constructor or `Deconstruct`.
+- **It never applies to a missing verified file, to a match, or to accepting.** A new snapshot must still be accepted on purpose, a match deletes a stale received file, and accepting writes the verified file as before. Only the file path (`Match`, `MatchFile`) honours it; inline snapshots do not, since they have no received file.

@@ -12,7 +12,14 @@ namespace Nullean.Snapshots;
 /// <param name="Key">The snapshot's key, as <c>snap</c> takes it.</param>
 /// <param name="VerifiedPath">The verified file, full path.</param>
 /// <param name="ReceivedPath">The received file, full path.</param>
-public sealed record SnapshotResult(bool Passed, string? FailureMessage, string Key, string VerifiedPath, string ReceivedPath);
+public sealed record SnapshotResult(bool Passed, string? FailureMessage, string Key, string VerifiedPath, string ReceivedPath)
+{
+	/// <summary>
+	/// What differed, when the assertion passes because the format tolerated the difference (<see cref="SnapshotComparison.Tolerated"/>).
+	/// The received file is written, so <c>snap review</c> can accept it.
+	/// </summary>
+	public string? Note { get; init; }
+}
 
 /// <summary>
 /// Compares values with their verified snapshots. Assertion packages such as <c>Nullean.Snapshots.AwesomeAssertions</c>
@@ -492,7 +499,8 @@ internal sealed partial class SnapshotEngine(
 
 		PrepareReceived(target);
 		AtomicFile.Write(fs, target.ReceivedPath, value);
-		return Failed(target, format.Name, comparison, because, environment, []);
+		var failed = Failed(target, format.Name, comparison, because, environment, []);
+		return comparison is { Tolerated: true } ? failed with { Passed = true, FailureMessage = null, Note = failed.FailureMessage } : failed;
 	}
 
 	private SnapshotResult CompareBinary(ReadOnlyMemory<byte> actual, BinarySnapshotFormat format, SnapshotTarget target, string? because)

@@ -74,6 +74,8 @@ public static class SnapshotAssertions
 		);
 
 		FailUnless(chain, result.Passed, result.FailureMessage ?? string.Empty);
+		if (result.Note is { } note)
+			Console.Out.WriteLine(note);
 		return new AndConstraint<StringAssertions>(assertions);
 	}
 

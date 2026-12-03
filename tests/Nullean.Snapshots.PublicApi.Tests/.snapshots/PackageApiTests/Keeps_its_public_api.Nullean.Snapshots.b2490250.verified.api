@@ -147,6 +147,7 @@ namespace Nullean.Snapshots
     IReadOnlyList<IReadOnlyList<string>>? LineDiff { get; init; }
     static SnapshotComparison Match { get; }
     string? Summary { get; init; }
+    bool Tolerated { get; init; }
     SnapshotComparison <Clone>$()
     void Deconstruct(out bool IsMatch, out IReadOnlyList<IReadOnlyList<string>> Differences, out IReadOnlyList<IReadOnlyList<string>>? LineDiff, out string? Summary)
     bool Equals(SnapshotComparison? other)
@@ -231,6 +232,7 @@ namespace Nullean.Snapshots
     SnapshotResult(bool Passed, string? FailureMessage, string Key, string VerifiedPath, string ReceivedPath)
     string? FailureMessage { get; init; }
     string Key { get; init; }
+    string? Note { get; init; }
     bool Passed { get; init; }
     string ReceivedPath { get; init; }
     string VerifiedPath { get; init; }
