@@ -34,15 +34,26 @@ gates:
 
 ## Snapshot the ranks
 
-`MatchRelevanceSnapshot()` stores the run under `.snapshots/relevance/{set}.{target}.verified.yml`. Queries are compared by their id, so a difference reads `$.results["salon chair"].first`.
+`MatchRelevanceSnapshot()` stores the run under `.snapshots/relevance/{set}.{target}.verified.yml`. A query is one line, keyed by its id, and its positions are named once by a `columns` header:
+
+```yaml
+columns: [first, ndcg@10]
+results:
+  data stream retention: [1, 1]
+  salon chair: [2, 0.6309]
+  elasticsearch get started: [~, 0, stale]
+  broken query: [~, 0, failed]
+```
+
+`first` is the rank of the first relevant result and `~` means there is none. The second position is the main metric, the first `ndcg@k`, which is what the paired test reads. A third position appears only for a query whose judged pages are all missing from the index (`stale`) or whose search failed (`failed`). A difference reads `$.results["salon chair"][0]: 2 → 5`, and the note above it says which position is which.
 
 | Detail | Keeps |
 |---|---|
 | `Scorecard` | the scores, rounded to three decimals |
-| `Ranks` (default) | the scores, and for each query the rank of its first relevant result and its metrics |
+| `Ranks` (default) | the scores, and for each query the rank of its first relevant result and the main metric |
 | `Hits` | everything in `Ranks`, and the returned documents with their grades |
 
-The request hash and the text of an error are left out. They follow the machine, not the search.
+The request hash, the retrieval mode and the text of an error are left out. They follow the machine, not the search.
 
 ### Noise passes, a regression fails
 

@@ -42,7 +42,7 @@ public class SearchRelevanceTests
 
 A judgement set says which pages answer each query, and which numbers must hold (`gates:`). See the [judy docs](https://judy.nullean.net/).
 
-The snapshot is compared as a tree by query: `$.results["salon chair"].first: 2 → 5`. When it differs, the format decides:
+A query is one line in the snapshot, `salon chair: [2, 0.6309]`, with the positions named once by a `columns: [first, ndcg@10]` header: the rank of its first relevant result (`~` when there is none), the main metric, and `stale` or `failed` when that applies. The snapshot is compared as a tree by query: `$.results["salon chair"][0]: 2 → 5`. When it differs, the format decides:
 
 - **Noise passes.** The assertion passes, the received file is written, and a note prints the move (`ndcg@10 0.712 → 0.698 (-0.014): 3 better, 5 worse, p = 0.31`). `snap review` accepts it.
 - **A real regression fails.** The drop in the main metric is significant in judy's paired randomization test (p < 0.05).

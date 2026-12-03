@@ -55,8 +55,8 @@ public class RelevanceSnapshotTests
 
 		comparison.IsMatch.Should().BeFalse();
 		comparison.Tolerated.Should().BeTrue();
-		Lines(comparison).Should().Contain("q3").And.Contain("first");
-		comparison.Summary.Should().Contain("ndcg@10").And.Contain("1 worse").And.Contain("Tolerated");
+		Lines(comparison).Should().Contain("q3");
+		comparison.Summary.Should().Contain("Each query is [first, ndcg@10]").And.Contain("ndcg@10").And.Contain("1 worse").And.Contain("Tolerated");
 	}
 
 	[Test]
@@ -128,8 +128,8 @@ public class RelevanceSnapshotTests
 
 		var text = RelevanceSnapshot.Render(run, RelevanceDetail.Ranks);
 
-		text.Should().NotContain("request:").And.NotContain("10.0.0.7");
-		text.Should().Contain("error: failed");
+		text.Should().NotContain("request").And.NotContain("10.0.0.7");
+		text.Should().Contain("q0: [~, 0, failed]");
 	}
 
 	[Test]
@@ -137,8 +137,87 @@ public class RelevanceSnapshotTests
 	{
 		var run = await RunAsync(_ => 1);
 
-		RelevanceSnapshot.Render(run, RelevanceDetail.Scorecard).Should().NotContain("first:").And.NotContain("/rel0");
-		RelevanceSnapshot.Render(run, RelevanceDetail.Ranks).Should().Contain("first: 1").And.NotContain("/rel0");
-		RelevanceSnapshot.Render(run, RelevanceDetail.Hits).Should().Contain("3 /rel0");
+		RelevanceSnapshot.Render(run, RelevanceDetail.Scorecard).Should().NotContain("columns").And.NotContain("q0:").And.NotContain("/rel0");
+		RelevanceSnapshot.Render(run, RelevanceDetail.Ranks).Should().Contain("columns: [first, ndcg@10]").And.Contain("q0: [1, 1]").And.NotContain("/rel0");
+		RelevanceSnapshot.Render(run, RelevanceDetail.Hits).Should().Contain("q0: [1, 1]").And.Contain("3 /rel0");
+	}
+
+	[Test]
+	public async Task A_query_is_one_line_with_its_rank_and_the_main_metric()
+	{
+		var run = await RunAsync(i => i == 3 ? 2 : i == 4 ? 0 : 1);
+
+		var text = RelevanceSnapshot.Render(run, RelevanceDetail.Ranks);
+
+		text.Should().Contain("\n  q3: [2, 0.6309]\n").And.Contain("\n  q4: [~, 0]\n").And.Contain("\n  q5: [1, 1]\n");
+		text.Should().NotContain("mode: ").And.NotContain("hits:").And.NotContain("metrics:");
+	}
+
+	[Test]
+	public async Task A_stale_query_is_marked_in_its_row()
+	{
+		var set = JudgementSet.Parse(
+			"name: s\nk: 10\nqueries:\n  - {q: gone, id: gone, ratings: {/missing: 3}}\n  - {q: here, id: here, ratings: {/rel: 3}}\n"
+		);
+		var target = new DelegateTarget("app", (_, _) => Task.FromResult(new SearchOutcome([new Hit("/other", null, null, null)], null)));
+		var run = await SetRunner.RunAsync(
+			set,
+			target,
+			IdNormalizer.None,
+			new RunOptions { Attempts = 1, Presence = (urls, _) => Task.FromResult<IReadOnlySet<string>>(urls.Where(u => u != "/missing").ToHashSet()) },
+			CancellationToken.None
+		);
+		var data = ResultsData.From(run, Scorecard.Compute(set, run, LabelBook.Create(set, IdNormalizer.None, null, false)), "human");
+
+		var text = RelevanceSnapshot.Render(data, RelevanceDetail.Ranks);
+
+		text.Should().Contain("gone: [~, 0, stale]").And.Contain("here: [~, 0]").And.Contain("stale: 1");
+	}
+
+	[Test]
+	public async Task A_round_trip_keeps_the_run_and_quotes_what_yaml_needs_quoted()
+	{
+		var set = JudgementSet.Parse(
+			"name: s\nk: 10\nqueries:\n  - {q: \"ES|QL\", id: \"ES|QL\", ratings: {/a: 3}}\n  - {q: \"why: does it? #1\", id: \"why: does it? #1\", ratings: {/b: 3}}\n  - {q: plain words, id: plain words, ratings: {/c: 3}}\n"
+		);
+		var target = new DelegateTarget(
+			"app",
+			(request, _) => Task.FromResult(new SearchOutcome([new Hit(request.QueryId == "plain words" ? "/c" : "/x", null, null, null)], null))
+		);
+		var run = await SetRunner.RunAsync(set, target, IdNormalizer.None, new RunOptions { Attempts = 1 }, CancellationToken.None);
+		var data = ResultsData.From(run, Scorecard.Compute(set, run, LabelBook.Create(set, IdNormalizer.None, null, false)), "human");
+
+		var text = RelevanceSnapshot.Render(data, RelevanceDetail.Ranks);
+		var parsed = RelevanceSnapshotText.Parse(text);
+
+		parsed.Data.Items.Select(i => i.Id).Should().Equal("ES|QL", "why: does it? #1", "plain words");
+		parsed.Data.Items.Select(i => i.FirstRelevantRank).Should().Equal(null, null, 1);
+		RelevanceSnapshot.Render(parsed.Data, RelevanceDetail.Ranks).Should().Be(text);
+	}
+
+	[Test]
+	public async Task The_main_metric_is_what_the_verdict_reads()
+	{
+		var before = await RunAsync(_ => 1);
+		var after = await RunAsync(i => i == 3 ? 2 : 1);
+
+		var verified = RelevanceSnapshotText.Parse(RelevanceSnapshot.Render(before, RelevanceDetail.Ranks)).Data;
+		var actual = RelevanceSnapshotText.Parse(RelevanceSnapshot.Render(after, RelevanceDetail.Ranks)).Data;
+		var reason = RelevanceSnapshot.Tolerance(verified, actual, out var summary);
+
+		reason.Should().BeNull();
+		summary.Should().Contain("ndcg@10").And.Contain("1 worse");
+	}
+
+	[Test]
+	public async Task A_snapshot_in_the_old_layout_is_not_tolerated_but_fails_as_a_difference()
+	{
+		var run = await RunAsync(_ => 1);
+		var old = run.ToYaml();
+
+		var comparison = RelevanceSnapshot.Format.Compare(old, RelevanceSnapshot.Render(run, RelevanceDetail.Ranks));
+
+		comparison.IsMatch.Should().BeFalse();
+		comparison.Tolerated.Should().BeFalse();
 	}
 }
