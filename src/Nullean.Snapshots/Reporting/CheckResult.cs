@@ -59,6 +59,12 @@ internal sealed record CheckResult(string ClassName, string Name, CheckStatus St
 	/// <summary>The file the check is about, as shown in a summary and, when relative or inside the workspace, in an annotation.</summary>
 	public string? File { get; init; }
 
+	/// <summary>
+	/// The path annotations attach to, when it is not <see cref="File"/>: a full path, which becomes relative to the workspace.
+	/// A tool that shows paths relative to its own root has no use for them in an annotation, which GitHub resolves from the repository.
+	/// </summary>
+	public string? AnnotationPath { get; init; }
+
 	/// <summary>Why it failed. A failed check without one has nothing to say beyond that it failed.</summary>
 	public CheckProblem? Problem { get; init; }
 

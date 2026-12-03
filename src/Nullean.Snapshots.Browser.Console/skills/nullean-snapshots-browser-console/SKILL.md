@@ -51,7 +51,7 @@ var tagged = new JourneyRunOptions { Files = files, Features = new HashSet<strin
 - A run where every journey was skipped exits 1. Set `AllowAllSkipped` when that is fine.
 - `ReadOnly` skips `@mutates` journeys unless `AllowMutations`. An unmet `@requires` or a missing tag also skips.
 - Under `GITHUB_ACTIONS=true` it writes error annotations and appends to `GITHUB_STEP_SUMMARY`. Turn off with
-  `GitHubActions = false`, `StepSummary = false`.
+  `GitHubActions = false`, `StepSummary = false` (`snap journey run --no-github-actions` does both).
 - Output is plain (no colour or status line) when `CI` is set or stdout is redirected.
 - A journey's id is its path relative to `root` without `.journey`; `{id}` in `Rerun` is replaced by it.
 - There is no secrets or timeout option: `$env:NAME` reads the process environment. `Parallel` defaults to 4.

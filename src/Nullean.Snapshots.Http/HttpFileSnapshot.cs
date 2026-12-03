@@ -151,6 +151,9 @@ public sealed record HttpTranscript(string File, string Text, HttpFileFailure? F
 	/// </summary>
 	public IReadOnlyList<HttpFileFailure> Failures { get; init; } = Failure is null ? [] : [Failure];
 
+	/// <summary>Each request and case with its time, failure and known fault, for reports; <see langword="null"/> for a transcript that was not recorded by a run.</summary>
+	internal HttpRunDetail? Detail { get; init; }
+
 	/// <summary>
 	/// Renders the exchanges of <paramref name="result"/>, redacted, writing <paramref name="headers"/> on top of the defaults.
 	/// With <paramref name="shape"/> the bodies are written as their shape (see <see cref="TranscriptMode.Shape"/>).
@@ -307,6 +310,7 @@ public static partial class HttpFileSnapshot
 		)
 		{
 			Failures = failures,
+			Detail = HttpRunDetail.From(result),
 			// The text is already the shape, so it is compared like any other.
 			Mode = options.Transcript == TranscriptMode.Shape ? TranscriptMode.Compare : options.Transcript,
 			Variant = options.Variant,

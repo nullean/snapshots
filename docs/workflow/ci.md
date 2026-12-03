@@ -25,6 +25,39 @@ Download that into the same place locally and `snap review` picks it up.
 
 Without an artifacts folder they are in each test project's `obj/snapshots/received/`.
 
+## Reporting in CI
+
+`snap journey run`, `snap journey compare` and `snap http run` report to the CI page as well as the log:
+
+- `--junit <file>` writes a JUnit XML report that test reporters and most CI systems read. The file is written whatever
+  the result, and a file that cannot be written ends a `snap http run` with exit code 3, since the artifact a workflow
+  expects is missing.
+- In a GitHub Actions job (`GITHUB_ACTIONS=true`), or with `--github-actions`, a failure is an `::error` annotation
+  that shows on the pull request at the file and line, and the totals and each failure are appended to the step summary
+  (`GITHUB_STEP_SUMMARY`). `--no-github-actions` turns both off. GitHub shows ten error annotations per step, so the
+  eleventh failure becomes one warning that counts the rest. Annotations name the file relative to `GITHUB_WORKSPACE`; a file
+  outside it, or a run with no workspace set, gets an annotation without a file.
+
+For `snap http run` a test case is one request, or one `@each` case, named after its heading and grouped by the file's path
+without `.http`:
+
+| Result | JUnit | Annotation |
+|---|---|---|
+| a request that got its response and met its `@expect` lines | passed, with its time | none |
+| an `@expect` or the run failing at a request | `failure` | `::error` at the file and the line of the problem |
+| a request never reached because the run stopped at an earlier one | `skipped`, `not run: stopped at line N` | none |
+| a request marked `# @known-fault` that showed its fault | `skipped`, `known fault: <reference>` | `::warning` at the `@known-fault` line |
+| a transcript that differs from, or has no, verified file | a failed `transcript` case | `::error` on the file |
+| a parse error | a failed `parse error at line N` case per error | `::error` at that line |
+| a file that could not be read | a failed `run` case | `::error` |
+
+A transcript that differs after a request failed is not reported twice: the failed request is the finding, and the partial
+transcript would differ anyway. Reporting never changes an exit code, except for a JUnit file that cannot be written.
+
+```yaml
+- run: snap http run 'tests/Shop.Tests/http/**/*.http' --env ci --junit artifacts/http.xml
+```
+
 ## Line endings
 
 Snapshots are compared after normalising line endings, so a Windows checkout with CRLF passes. To keep the working

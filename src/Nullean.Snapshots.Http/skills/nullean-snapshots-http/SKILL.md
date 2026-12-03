@@ -79,7 +79,7 @@ if (load.Shed.Count > 0 || load.Latency.P99 > TimeSpan.FromMilliseconds(500) || 
 - A run that stopped at a failing request fails `Match` even when the partial transcript matches. A 404 is not a
   failure, it is recorded.
 - `# @continue-on-failure` before a request keeps the run going after its failure; `HttpTranscript.Failures` lists them all and the snapshot still fails with each named.
-- `# @known-fault <issue>` requests that still miss their `@expect` do not fail the run: read `transcript.KnownFaults` (one line each) and print them; `snap http run` prints them as `known fault` lines.
+- `# @known-fault <issue>` requests that still miss their `@expect` do not fail the run: read `transcript.KnownFaults` (one line each) and print them; `snap http run` prints them as `known fault` lines, writes them as `skipped` cases in `--junit` and, in a GitHub Actions job, as a `::warning` at the `@known-fault` line.
 - `TranscriptMode.Off` compares nothing and needs no verified file, but failed requests and `# @expect` still fail.
 - Only `content-type` and `location` are written by default. `authorization`, `cookie`, `set-cookie` and
   `proxy-authorization` are never written, even when listed in `Headers`.

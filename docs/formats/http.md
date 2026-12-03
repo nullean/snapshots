@@ -583,5 +583,7 @@ snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://loca
 ```
 
 runs the files with the runner's own client and compares each transcript with the verified file, as a test does. It
-writes received files for `snap review` and never accepts. See [`snap http run`](../workflow/snap.md#http-files).
+writes received files for `snap review` and never accepts. `--junit <file>` writes a case per request and per `@each` case, and a
+GitHub Actions job gets an annotation on the `.http` file at the line of a failing `@expect`: see
+[reporting in CI](../workflow/ci.md#reporting-in-ci). See [`snap http run`](../workflow/snap.md#http-files).
 `snap http load` is the load runner, [above](#load).
