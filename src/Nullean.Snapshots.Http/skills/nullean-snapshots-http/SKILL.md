@@ -59,6 +59,9 @@ var sandbox = new HttpFileSnapshotOptions
 };
 ```
 
+`--deny-pattern <regex>` (repeatable) on `snap http run`/`compare` fails any response whose body matches, the run-wide
+form of `Oracle`. `--project <folder>` anchors `.snapshots/` for `.http` files with no `*.csproj` above them.
+
 Load a `.http` file, open-loop. An arrival that finds `Concurrency` runs in flight is shed, never queued:
 
 ```csharp

@@ -44,7 +44,9 @@ internal sealed class HttpCli(
 		IReadOnlyList<string>? writePath = null,
 		IReadOnlyList<string>? writeField = null,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		string? project = null,
+		IReadOnlyList<string>? denyPattern = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -72,7 +74,7 @@ internal sealed class HttpCli(
 			values[variable[..equals].Trim()] = variable[(equals + 1)..];
 		}
 
-		if (!TryBuildScope(allow, writePath, writeField, [], out var scope, out problem))
+		if (!TryBuildScope(allow, writePath, writeField, [], out var scope, out problem) || !TryBuildOracle(denyPattern, out var oracle, out problem))
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
@@ -92,11 +94,16 @@ internal sealed class HttpCli(
 		// No test identity, no manifest flush, and the accept variable hidden: comparing is all this does. The project is
 		// always the one holding the .http file, found by walking up to its csproj, never this process's assembly.
 		var projects = new SnapshotProjectResolver(fileSystem);
+		if (!TryAnchor(projects, project, out var anchor, out problem))
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
+		}
 		var engine = new SnapshotEngine(
 			fileSystem,
 			k => k == SnapshotEnvironment.AcceptVariable ? null : getVariable(k),
 			() => null,
-			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
+			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, anchor ?? projects.FromCallerFile(site.FilePath))
 		);
 		var options = new HttpFileSnapshotOptions
 		{
@@ -106,7 +113,8 @@ internal sealed class HttpCli(
 			Transcript = mode,
 			Variant = variant,
 			ReadOnly = readOnly,
-			Scope = scope
+			Scope = scope,
+			Oracle = oracle
 		};
 		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.Spec, "snap http run");
 		var exit = ExitCode.Ok;
@@ -178,7 +186,9 @@ internal sealed class HttpCli(
 		IReadOnlyList<string>? writePath = null,
 		IReadOnlyList<string>? writeField = null,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		string? project = null,
+		IReadOnlyList<string>? denyPattern = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -197,7 +207,10 @@ internal sealed class HttpCli(
 		}
 
 		// With a host allow-list, the two sites being compared are always allowed on top of it.
-		if (!TryBuildScope(allow, writePath, writeField, [baselineUri!.Host, targetUri!.Host], out var scope, out problem))
+		if (
+			!TryBuildScope(allow, writePath, writeField, [baselineUri!.Host, targetUri!.Host], out var scope, out problem) ||
+			!TryBuildOracle(denyPattern, out var oracle, out problem)
+		)
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
@@ -223,11 +236,16 @@ internal sealed class HttpCli(
 			return ExitCode.Usage;
 
 		var projects = new SnapshotProjectResolver(fileSystem);
+		if (!TryAnchor(projects, project, out var anchor, out problem))
+		{
+			error.WriteLine(problem);
+			return ExitCode.Usage;
+		}
 		var engine = new SnapshotEngine(
 			fileSystem,
 			k => k == SnapshotEnvironment.AcceptVariable ? null : getVariable(k),
 			() => null,
-			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, projects.FromCallerFile(site.FilePath))
+			(site, _) => JourneyCli.WithArtifactsReceived(fileSystem, anchor ?? projects.FromCallerFile(site.FilePath))
 		);
 		// `{name}` in --record and --prune is the file's name, so each .http file keeps its own file of differences.
 		string? RulesFile(string? path, string httpFile) =>
@@ -258,7 +276,7 @@ internal sealed class HttpCli(
 				ReuseBaseline = reuseBaseline,
 				Record = RulesFile(record, file),
 				Prune = RulesFile(prune, file),
-				Run = new HttpFileSnapshotOptions { Variables = shared, Headers = headers ?? [], ReadOnly = readOnly, Scope = scope },
+				Run = new HttpFileSnapshotOptions { Variables = shared, Headers = headers ?? [], ReadOnly = readOnly, Scope = scope, Oracle = oracle },
 			};
 			SiteComparisonResult result;
 			var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -532,6 +550,73 @@ internal sealed class HttpCli(
 		return true;
 	}
 
+	/// <summary>
+	/// The run-level check of <c>--deny-pattern</c>: an oracle that fails any response whose body matches one of the regular
+	/// expressions. The reason names the pattern and never quotes the body, which is what must not leak.
+	/// <see langword="null"/> when none is given.
+	/// </summary>
+	private static bool TryBuildOracle(IReadOnlyList<string>? denyPattern, out Func<HttpFileExchange, string?>? oracle, out string? problem)
+	{
+		oracle = null;
+		problem = null;
+		if ((denyPattern?.Count ?? 0) == 0)
+			return true;
+		var patterns = new List<Regex>();
+		foreach (var text in denyPattern!)
+		{
+			try
+			{
+				patterns.Add(new Regex(text, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5)));
+			}
+			catch (ArgumentException e)
+			{
+				problem = $"Error: --deny-pattern '{text}' is not a regular expression: {e.Message}";
+				return false;
+			}
+		}
+
+		oracle = exchange =>
+		{
+			var body = exchange.Response.BodyText;
+			foreach (var pattern in patterns)
+			{
+				try
+				{
+					if (pattern.IsMatch(body))
+						return $"the response body matches --deny-pattern '{pattern}'";
+				}
+				catch (RegexMatchTimeoutException)
+				{
+					return $"matching --deny-pattern '{pattern}' against the response body timed out";
+				}
+			}
+
+			return null;
+		};
+		return true;
+	}
+
+	/// <summary>
+	/// <c>--project</c>: the folder that holds <c>.snapshots/</c>, given directly instead of found by walking up to a csproj.
+	/// Relative to the root; <see langword="null"/> without the option.
+	/// </summary>
+	private bool TryAnchor(SnapshotProjectResolver projects, string? project, out SnapshotProject? anchor, out string? problem)
+	{
+		anchor = null;
+		problem = null;
+		if (project is null)
+			return true;
+		var directory = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, project));
+		if (!fileSystem.Directory.Exists(directory))
+		{
+			problem = $"Error: --project '{project}' is not a folder.";
+			return false;
+		}
+
+		anchor = projects.FromDirectory(directory);
+		return true;
+	}
+
 	private (List<string> Files, List<string> Missing) Expand(IReadOnlyList<string> patterns)
 	{
 		var files = new List<string>();
@@ -594,6 +679,8 @@ internal sealed class HttpCommands
 	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
 	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
 	/// <param name="junit">Write a JUnit XML report here: a test case per request and per @each case, a known fault as skipped. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="project">The folder that holds .snapshots/, relative to the root, for .http files with no *.csproj above them. Without it the folder is the nearest one above each file that holds a *.csproj.</param>
+	/// <param name="denyPattern">Regular expression no response body may match (repeatable), checked on every response in the run after its own @expect lines: 'at .*\.cs:line \d+'. A match fails the request, naming the pattern and never quoting the body.</param>
 	/// <param name="githubActions">Print GitHub Actions annotations (::error at the .http file and line, ::warning for a known fault) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Run(
 		[Argument] string[] files,
@@ -608,7 +695,9 @@ internal sealed class HttpCommands
 		string[]? writePath = null,
 		string[]? writeField = null,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		string? project = null,
+		string[]? denyPattern = null
 	)
 	{
 		var cli = new HttpCli(
@@ -632,7 +721,9 @@ internal sealed class HttpCommands
 			writePath,
 			writeField,
 			junit,
-			githubActions
+			githubActions,
+			project,
+			denyPattern
 		).ConfigureAwait(false);
 	}
 	/// <summary>
@@ -659,6 +750,8 @@ internal sealed class HttpCommands
 	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
 	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
 	/// <param name="junit">Write a JUnit XML report here: one test case per file, failed when a difference is not expected. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="project">The folder that holds .snapshots/, relative to the root, for .http files with no *.csproj above them. Without it the folder is the nearest one above each file that holds a *.csproj.</param>
+	/// <param name="denyPattern">Regular expression no response body may match (repeatable), checked on every response in the run after its own @expect lines: 'at .*\.cs:line \d+'. A match fails the request, naming the pattern and never quoting the body.</param>
 	/// <param name="githubActions">Print GitHub Actions annotations (::error on the .http file, ::warning at a stale rule's own line) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
@@ -679,7 +772,9 @@ internal sealed class HttpCommands
 		string[]? writePath = null,
 		string[]? writeField = null,
 		string? junit = null,
-		bool? githubActions = null
+		bool? githubActions = null,
+		string? project = null,
+		string[]? denyPattern = null
 	)
 	{
 		var cli = new HttpCli(
@@ -709,7 +804,9 @@ internal sealed class HttpCommands
 			writePath,
 			writeField,
 			junit,
-			githubActions
+			githubActions,
+			project,
+			denyPattern
 		).ConfigureAwait(false);
 	}
 

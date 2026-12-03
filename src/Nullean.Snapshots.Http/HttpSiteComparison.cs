@@ -119,6 +119,7 @@ public static partial class HttpFileSnapshot
 			Transcript = mode,
 			ReadOnly = run.ReadOnly,
 			Scope = run.Scope,
+			Oracle = run.Oracle,
 			Features = run.Features,
 			BuildType = run.BuildType,
 			Env = run.Env,

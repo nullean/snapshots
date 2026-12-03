@@ -331,6 +331,14 @@ snap http run 'http/**/*.http' --env dev \
   [JSONPath](#expectations) matching the pattern (`*` is any characters). A write with no JSON body (NDJSON included),
   a body with another shape, or a missing field is refused: a field is never assumed present.
 
+- `--deny-pattern <regex>` (repeatable) is the run-level counterpart on the response side: no response body in the run
+  may match it. It is checked after each request's own `@expect` lines, on every request and `@each` case, so
+  "never a stack trace, an internal hostname or backend error text" is one flag instead of an assertion on every request.
+  A match fails the request as an [oracle](#an-oracle-for-cases-with-no-pinned-value) reason that names the pattern and
+  never quotes the body, which is what must not leak. It is a .NET regular expression, not a glob, matched anywhere in the
+  body text; an invalid one is a usage error. It is not part of `HttpRunScope` (that is checked before a request is sent);
+  in code it is `HttpFileSnapshotOptions.Oracle`.
+
 A write is any method but GET, HEAD and OPTIONS, and a request with `# @readonly` is exempt from the resource checks
 (the host list still applies). The checks run on the resolved request, after variables, so they see what would be sent.
 In code, `HttpRunScope` goes in `HttpFileRunOptions.Scope` or `HttpFileSnapshotOptions.Scope`, and
@@ -340,6 +348,20 @@ In code, `HttpRunScope` goes in `HttpFileRunOptions.Scope` or `HttpFileSnapshotO
 Request stopped at http/docs.http:4: POST {{host}}/other/_doc
 not sent: POST path '/other/_doc' matches none of the allowed write paths (/run1-*/**)
 ```
+
+## Snapshots with no C# project
+
+Verified files live in `.snapshots/` next to the test project, which `snap http run` finds by walking up from each
+`.http` file to the nearest `*.csproj`. A tree of journeys at the repository root has none, so every file would fail with
+"no *.csproj in any folder above it". `--project <folder>` (on `snap http run` and `compare`, relative to `--root`)
+names the folder that holds `.snapshots/` directly, and no project file is needed:
+
+```sh
+snap http run 'journeys/**/*.http' --project .
+```
+
+Received files go to `obj/snapshots/received` in that folder, and keys start with its name. `snap http load` writes no
+snapshots, so it never needs a project.
 
 ## Files that apply to some services
 
@@ -491,6 +513,7 @@ this is not detected. `WebApplicationFactory.CreateClient()` follows redirects b
 | `Variant` | `--variant <name>` | compares with `{file}.{variant}.verified.responses`; see [a live service](#a-live-service-and-variants) |
 | `ReadOnly` | `--read-only` | refuses any request that is not GET, HEAD or OPTIONS unless it carries `# @readonly`; see [read-only runs](#read-only-runs) |
 | `Scope` | `--allow`, `--write-path`, `--write-field` | refuses a request outside the hosts, write paths and write body fields before it is sent; see [scoping a run](#scoping-a-run-to-one-target) |
+| `Oracle` | `--deny-pattern <regex>` | fails a response whose body matches; see [scoping a run](#scoping-a-run-to-one-target) |
 | `Features`, `BuildType`, `Env` | | what `# @requires` is judged against; see [files that apply](#files-that-apply-to-some-services) |
 
 `HttpSnapshotOptions.Headers` chooses headers for `MatchHttpSnapshot` and `RenderAsync`; `HttpSnapshotOptions.Shape` writes the
