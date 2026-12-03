@@ -94,3 +94,11 @@ public sealed class JourneyFilesAttribute(string folder = "journeys") : Snapshot
 /// <param name="folder">The folder of <c>.http</c> files, relative to the test project.</param>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Parameter, AllowMultiple = false)]
 public sealed class HttpFilesAttribute(string folder = "http") : SnapshotFilesAttribute(folder, "*.http");
+
+/// <summary>
+/// One test case per <c>*.judgements.yaml</c> file under <paramref name="folder"/> (default <c>relevance</c>), named after the
+/// file. Pass the case's <c>Path</c> to <c>RelevanceRun.RunAsync</c>.
+/// </summary>
+/// <param name="folder">The folder of judgement sets, relative to the test project.</param>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Parameter, AllowMultiple = false)]
+public sealed class RelevanceFilesAttribute(string folder = "relevance") : SnapshotFilesAttribute(folder, "*.judgements.yaml");

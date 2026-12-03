@@ -16,6 +16,10 @@ namespace Nullean.Snapshots.TUnit
     JourneyFilesAttribute(string folder = "journeys")
 
   [AttributeUsage(AttributeTargets.Method | AttributeTargets.Parameter, AllowMultiple = false)]
+  sealed class RelevanceFilesAttribute : SnapshotFilesAttribute
+    RelevanceFilesAttribute(string folder = "relevance")
+
+  [AttributeUsage(AttributeTargets.Method | AttributeTargets.Parameter, AllowMultiple = false)]
   class SnapshotFilesAttribute : UntypedDataSourceGeneratorAttribute
     SnapshotFilesAttribute(string folder, string pattern)
     string Folder { get; }
