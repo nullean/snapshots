@@ -452,4 +452,58 @@ public class JourneyMatchTests
 
 		run.Err.ToString().Should().StartWith("Error: No Chrome found.");
 	}
+
+	/// <summary>A folder with a journey in it and no *.csproj in it or above it, in the run's file system.</summary>
+	private static string Standalone(Run run)
+	{
+		var folder = run.P.Fs.Path.Combine(TestProject.Root, "standalone");
+		run.P.Fs.AddFile(run.P.Fs.Path.Combine(folder, "journeys", "shop.journey"), new MockFileData("open index.html\nget title\n"));
+		return folder;
+	}
+
+	[Test]
+	public async Task WithoutAProjectAJourneyWithNoCsprojAboveItDoesNotRun()
+	{
+		var run = new Run();
+		var folder = Standalone(run);
+
+		var exit = await run.Invoke(null, run.P.Fs.Path.Combine(folder, "journeys", "shop.journey"));
+
+		exit.Should().Be(1);
+		run.Output.Should().Contain("Journey did not run:").And.Contain("no *.csproj in any folder above it");
+	}
+
+	[Test]
+	public async Task TheProjectFlagAnchorsSnapshotsWhereNoCsprojIs()
+	{
+		var run = new Run();
+		var folder = Standalone(run);
+
+		var exit = await run.InvokeMore(new JourneyRunArgs { Project = folder }, null, null, null, run.P.Fs.Path.Combine(folder, "journeys", "shop.journey"));
+
+		// No verified transcript yet: the run compares, fails and writes the received file under the anchor, instead of throwing.
+		exit.Should().Be(1);
+		run
+			.P
+			.Fs
+			.Directory
+			.EnumerateFiles(run.P.Fs.Path.Combine(folder, "obj", "snapshots", "received"), "*", SearchOption.AllDirectories)
+			.Should()
+			.NotBeEmpty();
+	}
+
+	[Test]
+	public async Task AProjectThatIsNotAFolderIsAUsageErrorAndNothingRuns()
+	{
+		var run = new Run();
+
+		(await run.InvokeMore(new JourneyRunArgs { Project = "missing" }, null, null, null, "journeys/shop.journey")).Should().Be(2);
+
+		run.Err.ToString().Should().Be("Error: --project 'missing' is not a folder." + Environment.NewLine);
+		run.Ran.Should().BeEmpty();
+	}
+
+	[Test]
+	public void TheRerunCommandCarriesTheProject() =>
+		JourneyCli.RerunCommand(null, null, null, new JourneyRunArgs { Project = "journeys" }).Should().Be("snap journey run {id}.journey --project journeys");
 }

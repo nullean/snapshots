@@ -77,7 +77,8 @@ snap journey run 'tests/Shop.Tests/journeys/**/*.journey' --base-url http://loca
 `--allow` adds hosts the journeys may reach, `--file-root` sets the folder `file://` URLs may use, and `--artifacts` moves
 screenshots and HAR files out of each journey's folder next to its received transcript. `--variant <name>` compares
 with `{journey}.{variant}.verified.journey`, and `--transcript off` runs the steps and `expect` lines without comparing
-the transcript, so no verified file is needed.
+the transcript, so no verified file is needed. `--project <folder>` holds `.snapshots/` when no `*.csproj` is above the
+journeys, as for [`snap http run`](../formats/http.md#snapshots-with-no-c-project); `snap journey compare` takes it too.
 
 A run reads the site the way a test does. `--feature <name>` (repeatable), `--env` and `--build-type` say what `feature`
 blocks and `# @requires` lines are judged against, and a journey that does not apply is skipped with its reason.

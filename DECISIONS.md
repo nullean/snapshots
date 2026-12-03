@@ -1263,7 +1263,7 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **Regular expressions, unlike the globs of `--allow`/`--write-path`.** A deny rule searches free text for a shape (`at .*:line \d+`), which a glob cannot express. An invalid pattern is a usage error; matching has a 5 s timeout, reported as a failure rather than a hang.
 - **The reason names the pattern and never the matched text**: the point of the check is that the text must not leak, and a CI log or JUnit report would otherwise carry it.
 - **`compare` now passes `Oracle` to both site runs.** `HttpSiteComparison` rebuilt the options field by field and dropped it, so an `Oracle` set on `HttpCompareOptions.Run` was silently ignored. A C# caller that set one now gets it enforced; that is the documented behaviour.
-- **`--project <folder>` replaces the csproj walk for the whole run; it does not search first.** One folder per run keeps the keys and received files predictable. The project name is the folder's name, received files go to `obj/snapshots/received` there. `snap http load` needs nothing: it writes no snapshots and never touches the resolver. `snap journey run`/`compare` have the same walk and are not changed here.
+- **`--project <folder>` replaces the csproj walk for the whole run; it does not search first.** One folder per run keeps the keys and received files predictable. The project name is the folder's name, received files go to `obj/snapshots/received` there. `snap http load` needs nothing: it writes no snapshots and never touches the resolver. `snap journey run`/`compare` have the same walk; they got `--project` in a follow-up (below).
 - **Not done: `@expect-if <condition> then <expectation>`**, the lower-confidence companion idea in #147. It needs a condition grammar of its own and is a separate change.
 
 ## Test projects run in parallel (#150)
@@ -1271,3 +1271,10 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **`mise run test`, `ci.yml` and `nightly.yml` run one `dotnet test` over the solution** instead of a loop over projects. The loop existed so a failure named its project; the run summary of Microsoft.Testing.Platform already does (`<project>.dll ... failed with N error(s)`), so nothing is lost, and projects no longer wait for each other.
 - **It depends on every test server binding its own port.** The servers used to pick a free port, release it and bind it again, which two projects running at once could race for; they now bind port 0 in Kestrel (`tests/Shared/LoopbackHost.cs`). A new test server must do the same: a port picked first and bound later reintroduces the flake.
 - **`macos.yml` is unchanged.** Its browser project runs serially for the freeze in #64, and its other projects run in the same job for the same runner reasons; whether they can run in parallel there is a separate question.
+
+## `--project` on `snap journey run` and `compare`
+
+- **The same flag, the same helper.** `JourneyCli.TryAnchor` resolves `--project` for the `snap http` and `snap journey` commands alike, so the meaning is one thing: relative to `--root`, a missing folder is a usage error (exit 2), the project is named after the folder, and received files go to `obj/snapshots/received` in it.
+- **It travels in `JourneyRunArgs`**, with the other options of a run, so `run` and `compare` need no new parameter. `RerunCommand` repeats it, so the command a failure prints reruns against the same snapshots.
+- **Without it a journey outside any csproj does not run**, and the run reports that as `Journey did not run: ... no *.csproj in any folder above it` (exit 1), where `snap http run` throws; that difference is how each runner already reports a journey or file it cannot start.
+
