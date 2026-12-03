@@ -60,6 +60,7 @@ var options = new HttpFileRunOptions
 
 - `# @continue-on-failure` keeps the run going after that request fails; `Failures` holds every failure in file order, `Failure` is the first, `Succeeded` is false if any.
 - Negative checks: `# @expect body not contains "at System."`, `json $.error not matches "internal"`, `header server not ~ nginx`, `status not 5xx`. `not` holds on a path that selects nothing; `matches` is a regular expression.
+- `# @expect-if <condition> then <expectation>` holds when the condition (any `@expect` argument but `transport`) does not hold of the response, or both do: `# @expect-if status 401 then header www-authenticate ~ bearer`. Quote a condition value that contains the word `then`.
 - `# @expect transport refused` (alone on the request) holds when the connection is refused or reset or the TLS handshake fails; any response, a 4xx included, fails it, and an unresolvable host or a timeout is a failure of the run, not a refusal. A refused request has no entry in `Exchanges`.
 - `# @known-fault <issue link>` (needs an `@expect`): the unmet expectations land in `result.KnownFaults` and the run continues; when they all hold the run fails with `... is now wrong ... Remove the marker`.
 - `Succeeded` only means every request ran. A 404 or 500 is a response. Add `# @expect status 2xx` to fail on it.

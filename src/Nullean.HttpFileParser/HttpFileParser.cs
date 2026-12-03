@@ -163,6 +163,13 @@ internal sealed class HttpFileParser
 						else
 							Error(k, problem);
 						break;
+					case "expect-if":
+						hasDirective = true;
+						if (HttpConditionalExpectation.TryParseConditional(argument, k + 1, out var conditional, out var conditionalProblem))
+							expectations.Add(conditional!);
+						else
+							Error(k, conditionalProblem);
+						break;
 					case "each":
 						hasDirective = true;
 						if (HttpFileEach.TryParse(argument, k + 1, _directory, out var eachProblem) is { } parsedEach)

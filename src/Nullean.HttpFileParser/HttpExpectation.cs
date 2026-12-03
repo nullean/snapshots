@@ -406,3 +406,101 @@ internal sealed class HttpTransportExpectation : HttpExpectation
 	internal static bool IsRefusal(HttpRequestException e) =>
 		e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ResponseEnded;
 }
+
+/// <summary>
+/// <c>@expect-if &lt;condition&gt; then &lt;expectation&gt;</c>: when the condition holds of the response, the expectation must
+/// hold too. A response that does not meet the condition passes without the expectation being looked at, so it states what
+/// depends on the response itself, such as <c>status 401 then header www-authenticate ~ bearer</c>. Both halves are written
+/// as an <c>@expect</c> argument.
+/// </summary>
+internal sealed class HttpConditionalExpectation : HttpExpectation
+{
+	private readonly HttpExpectation _condition;
+	private readonly HttpExpectation _then;
+
+	private HttpConditionalExpectation(int line, string text, HttpExpectation condition, HttpExpectation then) : base(line, text)
+	{
+		_condition = condition;
+		_then = then;
+	}
+
+	/// <summary>Reads the text after <c>@expect-if</c>.</summary>
+	public static bool TryParseConditional(string argument, int line, out HttpExpectation? expectation, out string problem)
+	{
+		expectation = null;
+		var text = "@expect-if " + argument;
+		var usage = $"'{text}' needs a condition, 'then' and an expectation: '@expect-if status 401 then header www-authenticate ~ bearer'";
+		var at = FindThen(argument);
+		if (at < 0)
+		{
+			problem = usage;
+			return false;
+		}
+
+		var conditionText = argument[..at].Trim();
+		var thenText = argument[(at + "then".Length)..].Trim();
+		if (conditionText.Length == 0 || thenText.Length == 0)
+		{
+			problem = usage;
+			return false;
+		}
+
+		if (!HttpExpectation.TryParse(conditionText, line, out var condition, out var why) || !HttpExpectation.TryParse(thenText, line, out var then, out why))
+		{
+			problem = $"'{text}': {why}";
+			return false;
+		}
+
+		if (condition!.IsTransportRefused || then!.IsTransportRefused)
+		{
+			problem = $"'{text}': '@expect transport refused' stands alone, since a refused request has no response to test a condition on";
+			return false;
+		}
+
+		expectation = new HttpConditionalExpectation(line, text, condition, then);
+		problem = string.Empty;
+		return true;
+	}
+
+	/// <summary>
+	/// The index of the first <c>then</c> that is a word of its own and not inside a JSON string, or -1. A condition whose
+	/// unquoted value contains the word <c>then</c> is ambiguous: quote the value.
+	/// </summary>
+	private static int FindThen(string text)
+	{
+		var inString = false;
+		for (var i = 0; i < text.Length; i++)
+		{
+			var c = text[i];
+			if (inString)
+			{
+				if (c == '\\')
+					i++;
+				else if (c == '"')
+					inString = false;
+				continue;
+			}
+
+			if (c == '"')
+				inString = true;
+			else if (
+				c == 't' && string.CompareOrdinal(text, i, "then", 0, 4) == 0 && (i == 0 || char.IsWhiteSpace(text[i - 1])) && i +
+					4 < text.Length && char.IsWhiteSpace(text[i + 4])
+			)
+				return i;
+		}
+
+		return -1;
+	}
+
+	public override string? Check(HttpFileResponse response)
+	{
+		if (_condition.Check(response) is not null)
+			return null;
+		if (_then.Check(response) is not { } problem)
+			return null;
+		var prefix = _then.Text + " failed: ";
+		var reason = problem.StartsWith(prefix, StringComparison.Ordinal) ? problem[prefix.Length..] : problem;
+		return $"{Text} failed: the condition '{_condition.Text["@expect ".Length..]}' holds, but {reason}";
+	}
+}
