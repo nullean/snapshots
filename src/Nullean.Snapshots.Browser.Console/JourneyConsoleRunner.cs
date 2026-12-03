@@ -95,17 +95,14 @@ public static class JourneyConsoleRunner
 		reporter.Complete(outcomes, clock.Elapsed);
 
 		if (options.JUnitPath is { } junit)
-			JUnitReport.Write(junit, options.Site?.Host ?? options.BaseUrl?.Host ?? "journeys", outcomes);
+			JourneyReports.WriteJUnit(junit, options.Site?.Host ?? options.BaseUrl?.Host ?? "journeys", outcomes);
 		if (options.StepSummary)
-			Browser
-				.Console
-				.StepSummary
-				.Write(
-					options.StepSummaryPath ?? Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"),
-					options.Site ?? options.BaseUrl,
-					outcomes,
-					options.Rerun
-				);
+			JourneyReports.AppendSummary(
+				options.StepSummaryPath ?? Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"),
+				options.Site ?? options.BaseUrl,
+				outcomes,
+				options.Rerun
+			);
 		return ExitCodeOf(outcomes, options);
 	}
 
@@ -159,17 +156,14 @@ public static class JourneyConsoleRunner
 	{
 		var failed = new JourneyOutcome(new JourneyRunFile("preconditions/wait", "preconditions/wait"), null, null, message, null, elapsed);
 		if (options.JUnitPath is { } junit)
-			JUnitReport.Write(junit, options.Site?.Host ?? options.BaseUrl?.Host ?? "journeys", [failed]);
+			JourneyReports.WriteJUnit(junit, options.Site?.Host ?? options.BaseUrl?.Host ?? "journeys", [failed]);
 		if (options.StepSummary)
-			Browser
-				.Console
-				.StepSummary
-				.Write(
-					options.StepSummaryPath ?? Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"),
-					options.Site ?? options.BaseUrl,
-					[failed],
-					options.Rerun
-				);
+			JourneyReports.AppendSummary(
+				options.StepSummaryPath ?? Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY"),
+				options.Site ?? options.BaseUrl,
+				[failed],
+				options.Rerun
+			);
 		if (options.GitHubActions)
 			output.WriteLine($"::error title={GitHubActions.EscapeProperty("The site is not ready: no journey ran")}::{GitHubActions.Escape(message)}");
 	}
