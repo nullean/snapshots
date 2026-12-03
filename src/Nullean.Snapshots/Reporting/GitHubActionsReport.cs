@@ -63,7 +63,7 @@ internal static class GitHubActionsReport
 	private static string Annotation(CheckResult result, CheckProblem? problem, string level, string title, string? workspace)
 	{
 		var properties = new List<string>();
-		if (result.File is { } path && AnnotationFile(path, workspace) is { } file)
+		if ((result.AnnotationPath ?? result.File) is { } path && AnnotationFile(path, workspace) is { } file)
 		{
 			properties.Add($"file={EscapeProperty(file)}");
 			if (problem?.Line is { } line)

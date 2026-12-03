@@ -444,7 +444,10 @@ internal sealed class JourneyCli(
 			ScreenshotOnFailure = args.ScreenshotOnFailure,
 			Verbose = args.Verbose,
 			JUnitPath = seeding ? null : args.JUnit,
-			StepSummary = !seeding,
+			// Left to the runner's own detection unless the switch is given: then it decides both the annotations and the summary.
+			GitHubActions = args.GitHubActions ?? (getVariable("GITHUB_ACTIONS") == "true"),
+			StepSummary = !seeding && args.GitHubActions != false,
+			StepSummaryPath = getVariable("GITHUB_STEP_SUMMARY"),
 			Rerun = rerun,
 			ParseErrorExitCode = ExitCode.Usage,
 		};
@@ -698,6 +701,9 @@ internal sealed record JourneyRunArgs
 	public int Retries { get; init; }
 	public IReadOnlyList<string> Tags { get; init; } = [];
 	public string? JUnit { get; init; }
+
+	/// <summary>Annotations and the step summary: on, off, or decided by <c>GITHUB_ACTIONS</c> when <c>null</c>.</summary>
+	public bool? GitHubActions { get; init; }
 	public bool Verbose { get; init; }
 	public bool AllowAllSkipped { get; init; }
 	public bool ScreenshotOnFailure { get; init; }
@@ -762,6 +768,7 @@ internal sealed class JourneyCommands
 	/// <param name="retries">How many times a journey that fails is run again, so a stall on the network or in the browser does not fail the run. One that passes on a retry passes and is reported as flaky. Default: 0.</param>
 	/// <param name="tag">-t, Only journeys with one of these '# @tags' (repeatable).</param>
 	/// <param name="junit">Write a JUnit XML report here.</param>
+	/// <param name="githubActions">Print GitHub Actions annotations and append the step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	/// <param name="verbose">-v, List every skipped journey instead of collapsing a reason that many share.</param>
 	/// <param name="allowAllSkipped">Exit with 0 when every selected journey was skipped. Otherwise a run that checked nothing exits with 1.</param>
 	/// <param name="screenshotOnFailure">Take a screenshot when a step fails: written to failure.png in the journey's artifacts folder, and drawn under the failure on a terminal that can show images. Off unless asked for, because a page can show private data.</param>
@@ -792,6 +799,7 @@ internal sealed class JourneyCommands
 		int retries = 0,
 		string[]? tag = null,
 		string? junit = null,
+		bool? githubActions = null,
 		bool verbose = false,
 		bool allowAllSkipped = false,
 		bool screenshotOnFailure = false
@@ -835,6 +843,7 @@ internal sealed class JourneyCommands
 				Retries = retries,
 				Tags = tag ?? [],
 				JUnit = junit,
+				GitHubActions = githubActions,
 				Verbose = verbose,
 				AllowAllSkipped = allowAllSkipped,
 				ScreenshotOnFailure = screenshotOnFailure,
@@ -881,6 +890,7 @@ internal sealed class JourneyCommands
 	/// <param name="waitRetries">How many looks that fail (the page did not load, the connection dropped) are tried again before the wait gives up. A look that works and shows another value is not one. Default: 2.</param>
 	/// <param name="tag">-t, Only journeys with one of these '# @tags' (repeatable).</param>
 	/// <param name="junit">Write a JUnit XML report of the comparison here.</param>
+	/// <param name="githubActions">Print GitHub Actions annotations and append the step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	/// <param name="verbose">-v, List every skipped journey instead of collapsing a reason that many share.</param>
 	/// <param name="allowAllSkipped">Exit with 0 when every selected journey was skipped. Otherwise a run that checked nothing exits with 1.</param>
 	/// <param name="imageDiff">What a screenshot that differs between the sites means: report (the default: list it with its diff image), fail, or off. Screenshots come from the journey's 'screenshot' steps, one folder per site.</param>
@@ -913,6 +923,7 @@ internal sealed class JourneyCommands
 		int? waitRetries = null,
 		string[]? tag = null,
 		string? junit = null,
+		bool? githubActions = null,
 		bool verbose = false,
 		bool allowAllSkipped = false,
 		string imageDiff = "report",
@@ -956,6 +967,7 @@ internal sealed class JourneyCommands
 				WaitRetries = waitRetries,
 				Tags = tag ?? [],
 				JUnit = junit,
+				GitHubActions = githubActions,
 				Verbose = verbose,
 				AllowAllSkipped = allowAllSkipped,
 				ScreenshotOnFailure = screenshotOnFailure,

@@ -85,7 +85,8 @@ blocks and `# @requires` lines are judged against, and a journey that does not a
 GET, HEAD or OPTIONS, skips journeys marked `# @mutates` (`--allow-mutations` runs them), and `--writable <glob>`
 (repeatable) lets a URL be written anyway. `--viewport 1280x800`, `--user-agent` and `--header "Name: value"`
 (repeatable) set what every page of the run sends. `--parallel <n>` (default 4) sets how many journeys run at once in one
-Chrome, `--junit <file>` writes a JUnit report, and `--allow-all-skipped` exits with 0 when every journey was skipped.
+Chrome, `--junit <file>` writes a JUnit report, `--github-actions` / `--no-github-actions` turn the annotations and the step summary
+on or off ([reporting in CI](ci.md#reporting-in-ci)), and `--allow-all-skipped` exits with 0 when every journey was skipped.
 
 `--retries <n>` (default 0) runs a journey that fails again, up to `n` more times, so a stall on the network or in the browser
 does not fail a run against a live site. A journey that passes on a retry passes, and the run reports it as **flaky**: a
@@ -151,6 +152,10 @@ Globs skip `bin`, `obj`, `node_modules` and dot folders. Exit codes: 0 all match
 failed (a connection refused, a timeout, an unresolved variable), 2 usage or a parse error in a `.http` file, 3 a
 `.http` file, environment file or user secrets file could not be read. An error status such as 404 is a response, not
 a failure.
+
+`--junit <file>` writes a JUnit report with a test case per request and per `@each` case, and in a GitHub Actions job (or with
+`--github-actions`) a failed request is an error annotation on the `.http` file at the line of its `@expect`; see
+[reporting in CI](ci.md#reporting-in-ci).
 
 `snap http load` offers load to the service the same files call, and is described [below](#load-over-http-files).
 

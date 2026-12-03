@@ -304,7 +304,8 @@ var options = new JourneyRunOptions
 return await JourneyConsoleRunner.RunAsync(options, Console.Out, Console.Error);
 ```
 
-In a GitHub Actions job (`GITHUB_ACTIONS=true`, or `JourneyRunOptions.GitHubActions`) a run also reports to GitHub. Each failed
+In a GitHub Actions job (`GITHUB_ACTIONS=true`, or `JourneyRunOptions.GitHubActions`; `--github-actions` and `--no-github-actions` on
+`snap journey run` and `snap journey compare`) a run also reports to GitHub. Each failed
 journey gets an error annotation on its file and failing step, which shows on the pull request; at most ten, then one warning
 counts the rest. A skipped journey gets none. When more than three journeys failed, each failure is folded into a log group. The
 step summary has one line of totals, one line for what was skipped (by name when three or fewer, otherwise counted per reason),

@@ -42,7 +42,9 @@ internal sealed class HttpCli(
 		bool readOnly = false,
 		IReadOnlyList<string>? allow = null,
 		IReadOnlyList<string>? writePath = null,
-		IReadOnlyList<string>? writeField = null
+		IReadOnlyList<string>? writeField = null,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -106,9 +108,11 @@ internal sealed class HttpCli(
 			ReadOnly = readOnly,
 			Scope = scope
 		};
+		var report = new CiReport(fileSystem, _root, output, error, getVariable, junit, githubActions, HttpChecks.Spec, "snap http run");
 		var exit = ExitCode.Ok;
 		foreach (var file in files)
 		{
+			var display = fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/');
 			HttpTranscript recorded;
 			try
 			{
@@ -117,13 +121,15 @@ internal sealed class HttpCli(
 			catch (HttpFileParseException e)
 			{
 				error.WriteLine(e.Message);
+				report.Add(HttpChecks.ParseErrors(display, file, e, p => fileSystem.Path.GetRelativePath(_root, p).Replace('\\', '/')));
 				exit = Math.Max(exit, ExitCode.Usage);
 				continue;
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 			{
 				// The file, its environment file or user secrets could not be read: not the server's doing.
-				error.WriteLine($"Error: {fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/')}: {e.Message}");
+				error.WriteLine($"Error: {display}: {e.Message}");
+				report.Add([HttpChecks.NotRead(display, file, e.Message)]);
 				exit = Math.Max(exit, ExitCode.Io);
 				continue;
 			}
@@ -132,14 +138,11 @@ internal sealed class HttpCli(
 				? new SnapshotResult(true, null, string.Empty, string.Empty, string.Empty)
 				: engine.MatchFile(recorded.Text, HttpFileSnapshot.Format, file, null, null, variant);
 			var result = HttpFileSnapshot.WithFailure(recorded, compared);
+			report.Add(HttpChecks.Run(display, file, recorded, compared));
 			foreach (var fault in recorded.KnownFaults)
 				output.WriteLine($"known fault   {fault}");
 			if (result.Passed)
-				output.WriteLine(
-					mode == TranscriptMode.Off
-						? $"ok   {fileSystem.Path.GetRelativePath(_root, file).Replace('\\', '/')} (transcript off)"
-						: $"ok   {result.Key}"
-				);
+				output.WriteLine(mode == TranscriptMode.Off ? $"ok   {display} (transcript off)" : $"ok   {result.Key}");
 			else
 			{
 				output.WriteLine(result.FailureMessage);
@@ -148,7 +151,7 @@ internal sealed class HttpCli(
 			}
 		}
 
-		return exit;
+		return report.Finish(exit);
 	}
 
 	/// <summary>
@@ -564,6 +567,8 @@ internal sealed class HttpCommands
 	/// <param name="allow">Host the requests may reach (repeatable): shop.test, *.shop.test or *. Any other host is refused before the request is sent. Without it every host is allowed.</param>
 	/// <param name="writePath">Path pattern a write request (not GET, HEAD or OPTIONS, not '# @readonly') must match (repeatable): '/prefix-run1-*/**'. * is any characters but /, ** any characters.</param>
 	/// <param name="writeField">Body field a write request must carry as path=pattern (repeatable): '$.index=prefix-run1-*'. A write without a JSON body, or without the field, is refused.</param>
+	/// <param name="junit">Write a JUnit XML report here: a test case per request and per @each case, a known fault as skipped. A report that cannot be written ends the run with exit code 3.</param>
+	/// <param name="githubActions">Print GitHub Actions annotations (::error at the .http file and line, ::warning for a known fault) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Run(
 		[Argument] string[] files,
 		string? env = null,
@@ -575,7 +580,9 @@ internal sealed class HttpCommands
 		bool readOnly = false,
 		string[]? allow = null,
 		string[]? writePath = null,
-		string[]? writeField = null
+		string[]? writeField = null,
+		string? junit = null,
+		bool? githubActions = null
 	)
 	{
 		var cli = new HttpCli(
@@ -586,9 +593,21 @@ internal sealed class HttpCommands
 			HttpFileSnapshot.RunFileAsync,
 			Environment.GetEnvironmentVariable
 		);
-		return await cli.RunAsync(files, env, var, CancellationToken.None, header, variant, transcript, readOnly, allow, writePath, writeField).ConfigureAwait(
-			false
-		);
+		return await cli.RunAsync(
+			files,
+			env,
+			var,
+			CancellationToken.None,
+			header,
+			variant,
+			transcript,
+			readOnly,
+			allow,
+			writePath,
+			writeField,
+			junit,
+			githubActions
+		).ConfigureAwait(false);
 	}
 	/// <summary>
 	/// Run .http files against a baseline site and a target site and compare the two, so only differences nobody expected

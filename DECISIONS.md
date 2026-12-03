@@ -772,6 +772,31 @@ image or a transcript is not something to read in a source file.
 - **The workspace is a parameter.** The annotation path takes the workspace as an argument, so a test can inject it; the journey code
   still reads `GITHUB_WORKSPACE` itself.
 
+- **`snap http run` reports a case per request, and per `@each` case.** A JUnit case needs its own time and verdict, and an
+  `@each` run of a hundred cases with one failure is one failed case, not one failed file. The case is named after the request's
+  heading (with its `[name=value]` label) and grouped by the file's path without `.http`; the heading can hold a URL and slashes,
+  which is why the id is not split. The detail the CLI needs (per exchange time, failure and `@known-fault` line) travels on an
+  internal `HttpTranscript.Detail`, so the public transcript is unchanged.
+- **A known fault is `skipped` with a warning.** It is a request whose `@expect` is known not to hold, so it is neither a pass nor a
+  failure: JUnit says `skipped` with the reference, and a GitHub Actions run gets a `::warning` at the `@known-fault` line. A flaky
+  journey and a known fault are both "warning" to the shared code.
+- **A request never reached is `skipped`, not absent.** The run stops at the first failure unless `@continue-on-failure`, so the
+  requests after it show as `not run: stopped at line N` and a report always has every request of the file. The cases of an
+  `@each` request that were never reached are not listed: only the label of a case that ran is known.
+- **A transcript that differs is a case of its own, unless a request failed.** A failed request is the finding; the partial
+  transcript differs from the verified one anyway and would be a second failure for the same cause. Journeys already work this way.
+- **Parse errors are one failed case per error, at the error's own file and line**, so an error in an environment file is
+  annotated on that file. A file that cannot be read is a failed `run` case.
+- **A JUnit file that cannot be written is exit 3 on the new commands.** The workflow expects the artifact, so a missing one is an
+  error, but it is not a usage error and the run's own result is still printed. Journeys keep what they do: the exception reaches
+  the caller. Reporting changes no other exit code.
+- **`--github-actions` is one switch for annotations and the step summary**, `--no-github-actions` turns both off, and without it
+  `GITHUB_ACTIONS=true` decides. It is read from the variables the CLI is given, not the process's, so a test sets them and the
+  real environment cannot leak in. On `snap journey run` and `compare` the default is what it was; only an explicit switch changes it.
+- **Annotations name the file relative to `GITHUB_WORKSPACE`.** The `.http` path shown in the output is relative to `--root`, which
+  is not always the repository root, so the annotation uses the full path and makes it workspace-relative. Outside the workspace, or
+  with no workspace set, the annotation has no file rather than a wrong one.
+
 ## Retries
 
 - **Off by default, per journey.** `Retries` (`--retries`) reruns only the journey that failed, in the same Chrome and in the
