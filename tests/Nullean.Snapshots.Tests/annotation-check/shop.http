@@ -1,0 +1,12 @@
+# @each path in README.md, nothing-here
+# @known-fault https://example.test/issues/1
+# @expect status 201
+GET {{host}}/{{path}}
+
+###
+# @expect status 201
+GET {{host}}/README.md
+
+###
+# @expect status 200
+GET {{host}}/README.md

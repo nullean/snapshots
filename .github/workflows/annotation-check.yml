@@ -1,0 +1,48 @@
+# THROWAWAY: runs the snap reporting commands against deliberately failing fixtures so the annotations, step summary and
+# JUnit output can be inspected on a real runner (Linux and Windows). Never merged.
+name: Annotation check
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git fetch --prune --tags
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1"
+      - run: dotnet build src/Nullean.Snapshots.Cli -c Release
+      - name: http run, failing expectations and a known fault on an @each request
+        continue-on-error: true
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 3
+          dotnet .artifacts/bin/Nullean.Snapshots.Cli/release/snap.dll http run 'tests/Nullean.Snapshots.Tests/annotation-check/shop.http' --var host=http://127.0.0.1:8099 --junit "$RUNNER_TEMP/junit-http.xml"; echo "exit=$?"
+          cat "$RUNNER_TEMP/junit-http.xml"
+      - name: http run, a parse error
+        continue-on-error: true
+        run: |
+          dotnet .artifacts/bin/Nullean.Snapshots.Cli/release/snap.dll http run 'tests/Nullean.Snapshots.Tests/annotation-check/bad.http' --var host=http://127.0.0.1:8099 --junit "$RUNNER_TEMP/junit-bad.xml"; echo "exit=$?"
+          cat "$RUNNER_TEMP/junit-bad.xml"
+      - name: process run, a new result
+        continue-on-error: true
+        run: dotnet .artifacts/bin/Nullean.Snapshots.Cli/release/snap.dll process run --snapshot tests/Nullean.Snapshots.Tests/annotation-check/tool.process --allow-command dotnet --junit "$RUNNER_TEMP/junit-proc.xml" -- dotnet --version; echo "exit=$?"
+      - name: process run, a program outside the allow-list
+        continue-on-error: true
+        run: dotnet .artifacts/bin/Nullean.Snapshots.Cli/release/snap.dll process run --snapshot tests/Nullean.Snapshots.Tests/annotation-check/tool.process --allow-command dotnet --junit "$RUNNER_TEMP/junit-refused.xml" -- curl https://example.test; echo "exit=$?"
