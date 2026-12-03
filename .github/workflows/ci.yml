@@ -207,7 +207,9 @@ jobs:
   # Installs the packed tool from a local feed and runs it, once installed and once through dnx. Not on a release, which
   # relies on main's run of it; macOS is not covered.
   tool-smoke:
-    if: github.event_name != 'release'
+    # main-green, an ancestor through aot-pack, is skipped outside a release, and GitHub then skips every descendant that has no
+    # status function in its condition. So the pack results are checked explicitly.
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.aot-pack.result == 'success' && needs.tool-pack.result == 'success' }}
     needs: [aot-pack, tool-pack]
     strategy:
       fail-fast: false
