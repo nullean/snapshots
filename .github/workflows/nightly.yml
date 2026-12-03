@@ -37,15 +37,9 @@ jobs:
 
       - run: dotnet build -c Release
 
-      # Every test project runs, one at a time, so a failure names its project.
+      # Every test project runs, in parallel; the summary names each failing project.
       - name: Test with 10,000 iterations per property
         timeout-minutes: 20
-        shell: bash
-        run: |
-          failed=0
-          for project in tests/*/*.csproj; do
-            dotnet test -c Release --no-build --project "$project" || failed=1
-          done
-          exit $failed
+        run: dotnet test -c Release --no-build
         env:
           CsCheck_Iter: 10000
