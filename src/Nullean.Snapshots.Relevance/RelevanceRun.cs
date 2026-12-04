@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Nullean.Judy.Judging;
 using Nullean.Judy.Model;
 using Nullean.Judy.Running;
 using Nullean.Judy.Scoring;
@@ -17,14 +18,16 @@ public static class RelevanceRun
 	/// <param name="target">What answers a query: a <see cref="DelegateTarget"/> over your search, or any judy target.</param>
 	/// <param name="options">How the run goes: concurrency, depth, and <see cref="RunOptions.Presence"/> to mark stale judgements.</param>
 	/// <param name="normalizer">How ids are normalised before they are compared. Defaults to leaving them as they are.</param>
+	/// <param name="labels">Which labels score the run. Human ratings only by default; see <see cref="RelevanceLabels"/> for the labels <c>judy judge</c> wrote.</param>
 	/// <param name="cancellationToken">Cancels the run.</param>
 	/// <param name="callerFilePath">Filled in by the compiler; finds the test project.</param>
-	/// <exception cref="FormatException">The set file is not a valid judgement set.</exception>
+	/// <exception cref="FormatException">The set file or its <c>*.llm.yaml</c> is not valid.</exception>
 	public static async Task<RelevanceReport> RunAsync(
 		string setFile,
 		ISearchTarget target,
 		RunOptions? options = null,
 		IdNormalizer? normalizer = null,
+		RelevanceLabels labels = RelevanceLabels.Human,
 		CancellationToken cancellationToken = default,
 		[CallerFilePath] string callerFilePath = ""
 	)
@@ -35,8 +38,13 @@ public static class RelevanceRun
 		var set = JudgementSet.Load(path);
 		normalizer ??= IdNormalizer.None;
 		var run = await SetRunner.RunAsync(set, target, normalizer, options ?? new RunOptions(), cancellationToken).ConfigureAwait(false);
-		var card = Scorecard.Compute(set, run, LabelBook.Create(set, normalizer, null, includeLlm: false));
-		var results = ResultsData.From(run, card, "human");
+		// `judy judge` writes its grades next to the set. Human ratings always win; a missing file is an empty cache.
+		var cache = labels == RelevanceLabels.Human ? null : JudgeCache.Load(JudgeCache.PathFor(path));
+		var book = LabelBook.Create(set, normalizer, cache, includeLlm: labels == RelevanceLabels.All);
+		var card = Scorecard.Compute(set, run, book);
+		// Keep the human-only numbers beside the combined ones, as `judy run` does, so a reviewer sees what the LLM labels moved.
+		var human = book.HasLlmLabels ? Scorecard.Compute(set, run, LabelBook.Create(set, normalizer, null, includeLlm: false)) : null;
+		var results = ResultsData.From(run, card, book.HasLlmLabels ? "human+llm" : "human", human);
 		return new RelevanceReport
 		{
 			SetPath = path,

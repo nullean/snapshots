@@ -21,6 +21,11 @@ namespace Nullean.Snapshots.Relevance
     Ranks = 1
     Hits = 2
 
+  enum RelevanceLabels
+    Human = 0
+    Approved = 1
+    All = 2
+
   sealed class RelevanceReport
     RelevanceReport()
     required IReadOnlyList<GateResult> Gates { get; init; }
@@ -31,7 +36,7 @@ namespace Nullean.Snapshots.Relevance
     string Text { get; }
 
   static class RelevanceRun
-    static Task<RelevanceReport> RunAsync(string setFile, ISearchTarget target, RunOptions? options = null, IdNormalizer? normalizer = null, CancellationToken cancellationToken = default, [CallerFilePath] string callerFilePath = "")
+    static Task<RelevanceReport> RunAsync(string setFile, ISearchTarget target, RunOptions? options = null, IdNormalizer? normalizer = null, RelevanceLabels labels = RelevanceLabels.Human, CancellationToken cancellationToken = default, [CallerFilePath] string callerFilePath = "")
 
   static class RelevanceSnapshot
     const double Alpha = 0.05d
