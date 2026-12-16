@@ -3,11 +3,16 @@ name: action-test
 # Runs action.yml from this checkout against two fixtures, with the snap the job builds (snap-path), so a change to the action or
 # to snap report is exercised before a release. Installing the released tool from NuGet is not covered until a release has the
 # command.
+#
+# The second job builds the container image the way a release does, from a native snap published here, and runs the action on it: the
+# wrapper the action writes, the mounts and that the files come out the runner's. Pulling the released image is not covered until a release.
 
 on:
   pull_request:
     paths:
       - action.yml
+      - container/**
+      - build/container-context.sh
       - .github/workflows/action-test.yml
       - src/Nullean.Snapshots.Cli/**
       - src/Nullean.Snapshots/Reporting/**
@@ -101,3 +106,57 @@ jobs:
           grep -q '"key":"Acme.Tests/Table"' "$RUNNER_TEMP/failing.json" || fail "failing fixture: the data file does not name the snapshot"
           [ ! -e "$RUNNER_TEMP/clean.json" ] || fail "clean fixture: data was written although nothing changed"
           [ "$DATA_PUBLISHED" = "false" ] || fail "publish-data outside a workflow_run: published is '$DATA_PUBLISHED'"
+
+  container:
+    name: The action runs snap from the container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1"
+
+      - name: Publish the native snap and build the image
+        run: |
+          dotnet publish src/Nullean.Snapshots.Cli -c Release -r linux-x64 -o "$RUNNER_TEMP/aot"
+          context="$RUNNER_TEMP/context"
+          mkdir -p "$context/linux-amd64"
+          cp "$RUNNER_TEMP/aot/snap" "$context/linux-amd64/snap"
+          cp container/Dockerfile "$context/Dockerfile"
+          docker build --platform linux/amd64 --tag snap-local:latest "$context"
+          docker run --rm snap-local:latest --version
+
+      - name: Make the fixture
+        run: |
+          root="$RUNNER_TEMP/failing"
+          mkdir -p "$root/tests/Acme.Tests/.snapshots" "$root/.artifacts/.snapshots/received/Acme.Tests"
+          printf '<Project />' > "$root/tests/Acme.Tests/Acme.Tests.csproj"
+          printf 'project=Acme.Tests\nverified=../../../../tests/Acme.Tests/.snapshots\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/.snapshots-project"
+          printf 'a\n' > "$root/tests/Acme.Tests/.snapshots/Table.verified.txt"
+          printf 'b\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/Table.received.txt"
+
+      - name: Report from the container
+        id: report
+        uses: ./
+        with:
+          root: ${{ runner.temp }}/failing
+          html: ${{ runner.temp }}/failing.html
+          dry-run: "true"
+          image: snap-local
+
+      - name: Check it ran in the container
+        env:
+          CHANGED: ${{ steps.report.outputs.changed }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -x "$RUNNER_TEMP/snap-container/snap" ] || fail "the action did not use the container wrapper"
+          [ "$CHANGED" = "1" ] || fail "changed is '$CHANGED', expected 1"
+          [ -s "$RUNNER_TEMP/failing.html" ] || fail "no report was written"
+          grep -q "Acme.Tests/Table" "$RUNNER_TEMP/failing.html" || fail "the report does not name the snapshot"
+          [ "$(stat -c %U "$RUNNER_TEMP/failing.html")" = "$(id -un)" ] || fail "the report is not the runner user's"
