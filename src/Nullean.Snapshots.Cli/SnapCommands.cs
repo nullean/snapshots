@@ -14,6 +14,17 @@ internal sealed class SnapCommands
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
 	public static int Status(bool json = false, string? root = null) => Cli(root).Status(json);
 
+	/// <summary>
+	/// Write a self-contained HTML page of the pending snapshots' changes: text diffs and, for image snapshots, the pictures with
+	/// their diff. Credentials are masked and pictures re-encoded first. Writes nothing when nothing differs.
+	/// </summary>
+	/// <param name="html">The file to write.</param>
+	/// <param name="noImages">Leave pictures out: for a suite whose screenshots may show secrets, which cannot be masked.</param>
+	/// <param name="redact">A regular expression whose matches are masked too. Repeat it for more.</param>
+	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
+	public static int Report(string? html = null, bool noImages = false, string[]? redact = null, string? root = null) =>
+		Cli(root).Report(html, !noImages, redact);
+
 	/// <summary>Show how a received snapshot differs from its verified file.</summary>
 	/// <param name="key">A key from 'snap status', any unique suffix of one, or a glob.</param>
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
@@ -53,5 +64,12 @@ internal sealed class SnapCommands
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
 	public static int Orphans(bool json = false, bool delete = false, string? root = null) => Cli(root).Orphans(json, delete);
 
-	private static SnapCli Cli(string? root) => new(new FileSystem(), root ?? Directory.GetCurrentDirectory(), Console.Out, Console.Error);
+	private static SnapCli Cli(string? root) => new(new FileSystem(), root ?? Directory.GetCurrentDirectory(), Console.Out, Console.Error, Environment());
+
+	private static Dictionary<string, string?> Environment() =>
+		System
+			.Environment
+			.GetEnvironmentVariables()
+			.Cast<System.Collections.DictionaryEntry>()
+			.ToDictionary(e => (string)e.Key, e => e.Value as string, StringComparer.Ordinal);
 }

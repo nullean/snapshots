@@ -9,6 +9,7 @@
 | `snap` or `snap review` | each pending snapshot with its diff; accept, reject, skip or quit | 1 while any are left |
 | `snap status [--json]` | lists pending snapshots | 1 when there are any |
 | `snap diff <key>` | the line diff of one snapshot | 0 |
+| `snap report --html <file> [--no-images] [--redact <regex>…]` | a [self-contained HTML page](#a-page-of-the-changes) of what changed; nothing is written when nothing did | 0 |
 | `snap accept <key…> \| --all [--include-stale]` | writes them as verified, deletes the received files; an [inline snapshot](../formats/inline.md) is written into its test's source; `--all` leaves [stale](#stale-received-files) ones | 0, or 1 when an inline one cannot be or a stale one was left |
 | `snap reject <key…> \| --all` | deletes the received files | 0 |
 | `snap orphans [--json] [--delete]` | verified files the last test run did not use | 1 when there are any |
@@ -47,6 +48,31 @@ A pending PNG snapshot is **drawn** on a terminal that can show images (Kitty, G
 blocks as the fallback): the zoom of its diff if the test asked for one (`ZoomOnChanges`), else the diff image, with the changed
 pixels in red; for a new snapshot, or when the sizes differ, the received picture itself. The paths are listed as before, so
 nothing changes when the terminal cannot show images, or with its output redirected.
+
+## A page of the changes
+
+`snap report --html changes.html` writes one page that shows every pending snapshot's change: the diff of each text snapshot,
+and for an image snapshot the verified and received pictures with the diff and zoom the test wrote, which can be switched
+between side by side, diff, zoom, swipe and onion skin. A filter narrows the page to changed or new snapshots. It needs no
+server and loads nothing from the network, so it can be opened from a CI artifact, attached to a pull request or mailed.
+
+Nothing is written when no snapshot differs, and stale received files are left out (they are [output of an earlier run](#stale-received-files)).
+The command exits 0 either way: it reports, `snap status` is what fails.
+
+A report leaves the machine, so it is built to be safe to publish:
+
+- **Credentials are masked first.** Whatever the test's own scrubbers left, the report masks the shapes of GitHub, AWS and JWT
+  tokens, PEM private keys, the values of `Authorization`, `Cookie` and `X-Api-Key` headers, and the value of any environment
+  variable whose name contains `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL` or `KEY` (at least 8 characters). `--redact <regex>`
+  adds patterns; repeat it. The built-in masks cannot be turned off. The page says how many values were masked, never which, and in a GitHub
+  Actions job each one is also registered with `::add-mask::` so the log hides it too.
+- **Pictures cannot be scanned, so they are re-encoded.** Every PNG is decoded and written again, which drops text chunks and anything after
+  the image. `--no-images` leaves pictures out for a suite whose screenshots may show secrets.
+- **Snapshot content is text.** It is HTML-encoded, and a received `.html` snapshot is shown as source, never rendered. A
+  Content-Security-Policy lets only the page's own style and script run (named by hash) and allows `data:` pictures and nothing else.
+- **Only the root is read.** The command reads through the same scoped file system as `snap accept`: a link that leaves the root is skipped with a warning.
+- **Limits.** 400 diff lines per snapshot, 2 MiB per text file, 1.5 MiB per picture, 6 MiB of pictures and 200 snapshots per page; what is
+  over is said in the page.
 
 ## Stale received files
 
