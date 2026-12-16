@@ -22,6 +22,7 @@ snap accept CatalogTests/Renders   # only after reading the diff
 snap reject --all                  # delete received files, keep verified
 snap report --html changes.html    # one self-contained page of what changed, pictures included; nothing written when nothing changed
 snap report --pr-artifact          # in a GitHub Actions pull request job: publish that page as a pull request artifact (needs pull-requests: write)
+snap report --data report.json   # the report as data, for a fork's pull request; snap report-publish report.json publishes it from a workflow_run job
 snap orphans                       # verified files the last test run did not use; a partial run is skipped
 ```
 

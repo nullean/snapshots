@@ -763,6 +763,7 @@ internal sealed class HttpCommands
 	/// <param name="prArtifactName">The pull request artifact's name: a new push adds a version to it. Give it a name of its own when a journey comparison publishes too.</param>
 	/// <param name="redact">A regular expression for values to mask in the page, on top of the credentials it masks by itself.</param>
 	/// <param name="dryRun">With --pr-artifact: say what would be published, and publish nothing.</param>
+	/// <param name="data">Write the page as data to this file, for a pull request from a fork whose job cannot publish: a workflow_run job publishes it with 'snap report-publish'. Nothing is written when nothing differs.</param>
 	/// <param name="githubActions">Print GitHub Actions annotations (::error on the .http file, ::warning at a stale rule's own line) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
@@ -790,7 +791,8 @@ internal sealed class HttpCommands
 		bool prArtifact = false,
 		string prArtifactName = "site-compare",
 		string[]? redact = null,
-		bool dryRun = false
+		bool dryRun = false,
+		string? data = null
 	)
 	{
 		var cli = new HttpCli(
@@ -801,8 +803,8 @@ internal sealed class HttpCommands
 			HttpFileSnapshot.RunFileAsync,
 			Environment.GetEnvironmentVariable
 		);
-		var page = html is not null || prArtifact || dryRun
-			? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, false, redact, SnapCommands.Environment())
+		var page = html is not null || prArtifact || dryRun || data is not null
+			? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, false, redact, SnapCommands.Environment(), null, data)
 			: null;
 		return await cli.CompareAsync(
 			files,

@@ -74,12 +74,13 @@ internal sealed class SnapCli(
 		bool prArtifact = false,
 		string prArtifactName = "snapshots",
 		bool dryRun = false,
+		string? data = null,
 		CancellationToken cancel = default
 	)
 	{
 		var env = environment ?? new Dictionary<string, string?>();
 		var delivery = new ReportDelivery(fileSystem, _root, output, error, env, httpHandler);
-		if (delivery.CheckOptions(html, prArtifact, prArtifactName, dryRun) is { } usage)
+		if (delivery.CheckOptions(html, prArtifact, prArtifactName, dryRun, data) is { } usage)
 			return usage;
 
 		SecretMask mask;
@@ -118,8 +119,37 @@ internal sealed class SnapCli(
 			return ExitCode.Ok;
 		}
 
-		return await delivery.DeliverAsync(report, mask, html, prArtifact, prArtifactName, dryRun, "changed snapshot(s)", cancel).ConfigureAwait(false);
+		return await delivery.DeliverAsync(
+			report,
+			mask,
+			html,
+			prArtifact,
+			prArtifactName,
+			dryRun,
+			"changed snapshot(s)",
+			data: data,
+			claim: PullRequestArtifact.ReadClaim(fileSystem, env),
+			cancel: cancel
+		).ConfigureAwait(false);
 	}
+
+	/// <summary>
+	/// <c>snap report-publish</c>: from a <c>workflow_run</c> job, publishes the data a pull request's run wrote with <c>--data</c>. The data
+	/// is read, masked and re-encoded again by this job, the pull request is the one GitHub names for the run (never the one the file
+	/// names), and a file that disagrees with it is refused. This job never checks out or runs the pull request's code. Every refusal is
+	/// a warning and exit 0, as for <c>snap report</c>: a missing or refused report is an extra gone, not a failed build.
+	/// </summary>
+	public async Task<int> PublishDataAsync(
+		string file,
+		string prArtifactName,
+		IReadOnlyList<string>? redact,
+		string? html,
+		bool dryRun,
+		CancellationToken cancel = default
+	) =>
+		await new DataPublisher(fileSystem, _root, output, error, environment ?? new Dictionary<string, string?>(), httpHandler)
+			.PublishAsync(file, prArtifactName, redact, html, dryRun, cancel)
+			.ConfigureAwait(false);
 
 	public int Diff(string pattern) =>
 		Run((pending, fs) =>

@@ -59,6 +59,10 @@ server and loads nothing from the network, so it can be opened from a CI artifac
 Nothing is written when no snapshot differs, and stale received files are left out (they are [output of an earlier run](#stale-received-files)).
 The command exits 0 either way: it reports, `snap status` is what fails.
 
+`--data report.json` writes the same report as JSON instead of a page, for a pull request from a fork whose job cannot publish; `snap report-publish
+report.json` then renders and publishes it from a trusted `workflow_run` job, treating the file as untrusted. See
+[pull requests from forks](ci.md#pull-requests-from-forks).
+
 A report leaves the machine, so it is built to be safe to publish:
 
 - **Credentials are masked first.** Whatever the test's own scrubbers left, the report masks the shapes of GitHub, AWS and JWT

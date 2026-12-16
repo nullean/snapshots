@@ -144,6 +144,8 @@ steps:
 | `token` | `github.token` | Needs `pull-requests: write`. |
 | `version` | latest | The `Nullean.Snapshots.Cli` version, 0.25.0 or later. |
 | `snap-path` | | An existing `snap` to use instead of installing one. |
+| `data` | | Write the report as data here (`mode: report`), or the data file to publish (`mode: publish-data`). See [pull requests from forks](#pull-requests-from-forks). |
+| `mode` | `report` | `publish-data` publishes a fork's data from a `workflow_run` workflow. |
 
 The outputs are `changed` (how many snapshots differ; `0` publishes nothing) and `published` (`true` when an artifact was published).
 `@v0` follows every 0.x release and `@v0.25` stays on one minor; before 1.0 a minor release can break, so pin a commit SHA with a version comment
@@ -175,3 +177,66 @@ Three things differ on a Windows runner, and only the first is handled for you:
 - **Paths.** Absolute paths, drive letters from an in-memory file system and JSON-escaped backslashes are for a scrubber:
   `Scrubbers.Path(root, "{repo}")` and `Scrubbers.TempDirectory()`, or `Scrubbers.Path("C:/docs", "/docs")` for a mock file system's
   `C:\docs\...`. See [scrubbing](../formats/index.md#scrubbing-volatile-values).
+
+### Pull requests from forks
+
+A fork's `pull_request` job gets a read-only token, so it cannot publish, and `pull_request_target` would give a write token to a job that
+runs the fork's code, which `snap` refuses. The way through is two workflows, and the part that writes never runs the fork's code.
+
+1. **The test workflow** runs as before, but hands over *data*, not a page. `snap report --data report.json` writes what changed as JSON, and only
+   when something did. Upload it with `actions/upload-artifact` and do not try to publish:
+
+   ```yaml
+   - run: dotnet test
+   - if: ${{ !cancelled() }}
+     uses: nullean/snapshots@v0
+     with:
+       publish: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+       data: report.json
+   - if: ${{ !cancelled() && hashFiles('report.json') != '' }}
+     uses: actions/upload-artifact@v7
+     with:
+       name: snapshot-report
+       path: report.json
+   ```
+
+2. **A `workflow_run` workflow** in the base repository downloads that file and publishes it. It checks out nothing:
+
+   ```yaml
+   on:
+     workflow_run:
+       workflows: [ci]
+       types: [completed]
+
+   permissions:
+     actions: read
+     contents: read
+     pull-requests: write
+
+   jobs:
+     publish:
+       if: ${{ github.event.workflow_run.event == 'pull_request' }}
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/download-artifact@v8
+           continue-on-error: true # no artifact means nothing differed
+           with:
+             name: snapshot-report
+             run-id: ${{ github.event.workflow_run.id }}
+             github-token: ${{ github.token }}
+         - uses: nullean/snapshots@v0
+           with:
+             mode: publish-data
+             data: report.json
+   ```
+
+`snap report-publish` treats the file as input from a stranger. It masks the text and re-encodes every picture again, applies the limits again, and
+renders the page itself, so the escaping, the content policy and the masks are the ones of the version you installed in the trusted workflow, not
+the fork's. The pull request is the one GitHub names for the run: the event lists it, or for a fork, which it never does, GitHub is asked which open
+pull request of this repository is at the commit the run tested, and exactly one must be. The file says which pull request and commit it was made for,
+and is refused when that is not the same. It is also refused when the event is not a `workflow_run` of a pull request, and, as everywhere, a
+refusal is a warning and exit 0.
+
+What the file can still do is show a misleading page: the fork controls what its tests print, and so what the report says, under your repository's
+name. Whoever reviews the pull request should read the artifact as they would read the fork's logs.
+

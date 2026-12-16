@@ -12,7 +12,8 @@ internal sealed record SiteReportOptions(
 	bool Images,
 	IReadOnlyList<string>? Redact,
 	IReadOnlyDictionary<string, string?> Environment,
-	HttpMessageHandler? HttpHandler = null
+	HttpMessageHandler? HttpHandler = null,
+	string? Data = null
 );
 
 /// <summary>
@@ -45,7 +46,7 @@ internal sealed class SiteReportSession
 	{
 		usage = ExitCode.Ok;
 		var delivery = new ReportDelivery(fs, root, output, error, options.Environment, options.HttpHandler);
-		if (delivery.CheckOptions(options.Html, options.PrArtifact, options.PrArtifactName, options.DryRun) is { } code)
+		if (delivery.CheckOptions(options.Html, options.PrArtifact, options.PrArtifactName, options.DryRun, options.Data) is { } code)
 		{
 			usage = code;
 			return null;
@@ -88,7 +89,9 @@ internal sealed class SiteReportSession
 			_options.PrArtifactName,
 			_options.DryRun,
 			"difference(s)",
-			cancel
+			data: _options.Data,
+			claim: PullRequestArtifact.ReadClaim(_fs, _options.Environment),
+			cancel: cancel
 		).ConfigureAwait(false);
 	}
 }

@@ -974,6 +974,7 @@ internal sealed class JourneyCommands
 	/// <param name="redact">A regular expression for values to mask in the page, on top of the credentials it masks by itself.</param>
 	/// <param name="noImages">Leave the screenshots out of the page: pixels cannot be scanned for secrets.</param>
 	/// <param name="dryRun">With --pr-artifact: say what would be published, and publish nothing.</param>
+	/// <param name="data">Write the page as data to this file, for a pull request from a fork whose job cannot publish: a workflow_run job publishes it with 'snap report-publish'. Nothing is written when nothing differs.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
 		string? baseline = null,
@@ -1013,7 +1014,8 @@ internal sealed class JourneyCommands
 		string prArtifactName = "site-compare",
 		string[]? redact = null,
 		bool noImages = false,
-		bool dryRun = false
+		bool dryRun = false,
+		string? data = null
 	)
 	{
 		var browser = new Lazy<Task<Cdp.Browser>>(() => Cdp.Browser.LaunchAsync(), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -1059,8 +1061,8 @@ internal sealed class JourneyCommands
 				ScreenshotOnFailure = screenshotOnFailure,
 				Project = project,
 			};
-			var report = html is not null || prArtifact || dryRun
-				? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, !noImages, redact, SnapCommands.Environment())
+			var report = html is not null || prArtifact || dryRun || data is not null
+				? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, !noImages, redact, SnapCommands.Environment(), null, data)
 				: null;
 			return await cli.CompareAsync(
 				files,
