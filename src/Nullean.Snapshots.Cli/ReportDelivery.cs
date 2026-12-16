@@ -203,6 +203,35 @@ internal sealed class ReportDelivery(
 		return result.Published;
 	}
 
+	/// <summary>
+	/// For a run that found nothing to report: removes the artifact an earlier run of this job published under <paramref name="name"/>, so
+	/// the pull request does not keep a report of a difference that is gone. Silent when there is nothing to do: not a pull request job, no
+	/// token, no earlier artifact.
+	/// </summary>
+	public async Task<bool> RetractAsync(bool prArtifact, string name, bool dryRun, PullRequestTarget? given = null, CancellationToken cancel = default)
+	{
+		if (!prArtifact)
+			return false;
+		var target = given ?? PullRequestArtifact.Resolve(fileSystem, env, out _);
+		if (target is null)
+			return false;
+		if (dryRun)
+		{
+			output.WriteLine($"Dry run: would remove an earlier '{name}' from {target.Repository}#{target.Number}.");
+			return false;
+		}
+
+		if (!env.TryGetValue("GITHUB_TOKEN", out var token) || string.IsNullOrWhiteSpace(token))
+			return false;
+		using var http = new HttpClient(httpHandler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+		var result = await PullRequestArtifact.RetractAsync(http, target, name, token, cancel).ConfigureAwait(false);
+		if (result.Published)
+			output.WriteLine(result.Message);
+		else if (result.Message.Length > 0)
+			Warn($"The earlier pull request artifact was not removed: {result.Message}.");
+		return result.Published;
+	}
+
 	public void Warn(string message)
 	{
 		if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")

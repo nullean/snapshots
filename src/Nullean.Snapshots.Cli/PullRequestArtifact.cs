@@ -298,22 +298,8 @@ internal static partial class PullRequestArtifact
 			var pullUrl = $"{target.ApiUrl}/repos/{target.Repository}/pulls/{target.Number}";
 
 			// The pull request may have closed or moved on while the tests ran: a report of an older commit is wrong for the new one.
-			using (var read = Request(HttpMethod.Get, pullUrl, token, null))
-			using (var response = await http.SendAsync(read, cancel).ConfigureAwait(false))
-			{
-				if (!response.IsSuccessStatusCode)
-					return new PublishResult(false, await Refused(response, "reading the pull request", token, cancel).ConfigureAwait(false));
-				using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
-				var state = body.RootElement.GetProperty("state").GetString();
-				var sha = body.RootElement.GetProperty("head").GetProperty("sha").GetString();
-				if (state != "open")
-					return new PublishResult(false, $"the pull request is {state}");
-				if (!string.Equals(sha, target.HeadSha, StringComparison.OrdinalIgnoreCase))
-					return new PublishResult(
-						false,
-						$"the pull request moved on to {sha?[..Math.Min(sha.Length, 12)]} while the tests ran on {target.HeadSha[..12]}; the run for the new commit publishes its own report"
-					);
-			}
+			if (await CheckPullRequestAsync(http, target, pullUrl, token, cancel).ConfigureAwait(false) is { } refused)
+				return new PublishResult(false, refused);
 
 			var json = new MemoryStream();
 			await using (var writer = new Utf8JsonWriter(json))
@@ -334,6 +320,56 @@ internal static partial class PullRequestArtifact
 		catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
 		{
 			// The message of a transport error can name the URL and nothing secret, but is still cut: it is a line in a log.
+			return new PublishResult(false, $"GitHub could not be reached ({e.GetType().Name}: {Cut(e.Message, token)})");
+		}
+	}
+
+	/// <summary>Why the pull request is no longer the one the job ran for (closed, or at another commit), or <see langword="null"/> when it is.</summary>
+	private static async Task<string?> CheckPullRequestAsync(HttpClient http, PullRequestTarget target, string pullUrl, string token, CancellationToken cancel)
+	{
+		using var read = Request(HttpMethod.Get, pullUrl, token, null);
+		using var response = await http.SendAsync(read, cancel).ConfigureAwait(false);
+		if (!response.IsSuccessStatusCode)
+			return await Refused(response, "reading the pull request", token, cancel).ConfigureAwait(false);
+		using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
+		var state = body.RootElement.GetProperty("state").GetString();
+		var sha = body.RootElement.GetProperty("head").GetProperty("sha").GetString();
+		if (state != "open")
+			return $"the pull request is {state}";
+		return string.Equals(sha, target.HeadSha, StringComparison.OrdinalIgnoreCase)
+			? null
+			: $"the pull request moved on to {sha?[..Math.Min(sha.Length, 12)]} while the tests ran on {target.HeadSha[..12]}; the run for the new commit publishes its own report";
+	}
+
+	/// <summary>
+	/// Removes the artifact <paramref name="name"/> this token published earlier, for a run that found nothing to report: an older version
+	/// stays on the pull request, marked outdated, and would say something that is no longer so. GitHub deletes by name only the caller's own
+	/// artifact, and a <c>404</c> means there was none. Nothing is removed when the pull request is closed or has moved on to another commit,
+	/// since the run for that commit decides.
+	/// </summary>
+	public static async Task<PublishResult> RetractAsync(
+		HttpClient http,
+		PullRequestTarget target,
+		string name,
+		string token,
+		CancellationToken cancel = default
+	)
+	{
+		try
+		{
+			var pullUrl = $"{target.ApiUrl}/repos/{target.Repository}/pulls/{target.Number}";
+			if (await CheckPullRequestAsync(http, target, pullUrl, token, cancel).ConfigureAwait(false) is { } refused)
+				return new PublishResult(false, refused);
+			using var delete = Request(HttpMethod.Delete, $"{pullUrl}/artifacts/{Uri.EscapeDataString(name)}", token, null);
+			using var result = await http.SendAsync(delete, cancel).ConfigureAwait(false);
+			if (result.StatusCode == System.Net.HttpStatusCode.NotFound)
+				return new PublishResult(false, string.Empty);
+			return result.IsSuccessStatusCode
+				? new PublishResult(true, $"Removed the earlier pull request artifact '{name}' from {target.Repository}#{target.Number}: nothing differs now.")
+				: new PublishResult(false, await Refused(result, $"removing '{name}'", token, cancel).ConfigureAwait(false));
+		}
+		catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+		{
 			return new PublishResult(false, $"GitHub could not be reached ({e.GetType().Name}: {Cut(e.Message, token)})");
 		}
 	}

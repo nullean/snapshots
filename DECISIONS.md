@@ -1349,3 +1349,11 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **Side by side is the default,** and the unified diff is the switch. The unified text is still in the page for a viewer that blocks the script.
 - **A journey is a list of steps, aligned by position.** The transcript's `## ` headings cut it into steps, and steps are paired by index, so an inserted step shows as a changed step followed by an added one rather than a clever match. The comparison's `$[i]` paths name the step a difference is in, which is what marks it failed; if the message names none, the first differing step is marked, so the page always says where. A message the parser does not know (`IsStructured` is false) is shown whole, as before, so nothing is lost.
 - **The steps travel in the fork data** and are validated like everything else there: a state outside same, changed, added and removed refuses the file, counts and lines are capped and the text is masked again.
+
+## A clean run removes the report it published before
+
+- **Outdated is GitHub's word for "tied to an older head", not "fixed".** A push that makes the tests pass publishes nothing (no "all green" noise), so the old version stayed on the pull request, marked Outdated, which still reads as a finding. A run that finds nothing now deletes the artifact it published under its name.
+- **Deleted by name, by the same token.** `DELETE .../artifacts/{name}` removes the caller's own artifact (`404`: none, said nothing about; `409`: several, a warning). The caller is `github-actions[bot]` in both the direct and the `workflow_run` flow, so a token never removes what a person or another app published.
+- **Only for the commit it ran for.** The same check as publishing: the pull request must be open and still at the run's head commit. An older run finishing late must not delete the report of a newer failing one.
+- **A missing data file counts as nothing differed.** In `report-publish` the run either found nothing or did not upload; removing an older report is right in the first and harmless in the second, which only costs a report that the next failing run publishes again.
+- **`--dry-run` and no token do nothing,** and a job that is not a same-repository pull request has nothing to remove.
