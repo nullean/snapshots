@@ -59,12 +59,16 @@ server and loads nothing from the network, so it can be opened from a CI artifac
 Nothing is written when no snapshot differs, and stale received files are left out (they are [output of an earlier run](#stale-received-files)).
 The command exits 0 either way: it reports, `snap status` is what fails.
 
-The page shows each change the way its format reads best. A text snapshot has a unified diff with a switch to a **side by side** view, where a
-removed line sits beside the line that replaced it. A JSON or YAML snapshot has a **table of its differences** above the diff (`$.customer.tier`,
+The page opens with the animated Nullean.Snapshots logo. Each change is shown the way its format reads best. A text snapshot has a diff that opens
+**side by side**, a removed line beside the line that replaced it, with a switch to the unified diff. A JSON or YAML snapshot has a **table of its differences** above the diff (`$.customer.tier`,
 expected `"gold"`, actual `"silver"`), which is what the format's own failure message says, with the same masking. A public API snapshot has the
 **version verdict** on top (`Suggested version change: Major (1 breaking)`, in red when something breaks) and a row for each added, removed or changed
 member. A file the format cannot read has the line diff only. The page uses the colours of [snapshots.nullean.net](https://snapshots.nullean.net/): dark, with
 a frost and a lime accent, set in the system's monospace font, since a page that loads nothing cannot load a web font.
+
+**Files link to GitHub.** On GitHub Actions the verified snapshot's path (and a journey's source file) links to that file on the branch the job ran
+for, built from `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY` and the pull request's head branch (`GITHUB_HEAD_REF`, or `GITHUB_REF_NAME` for a push; a pull
+request from a fork links to the fork's branch). Outside GitHub Actions there are no links. Only https addresses and plain relative paths are linked.
 
 `--data report.json` writes the same report as JSON instead of a page, for a pull request from a fork whose job cannot publish; `snap report-publish
 report.json` then renders and publishes it from a trusted `workflow_run` job, treating the file as untrusted. See
@@ -255,10 +259,15 @@ should look the same. `--screenshot-on-failure` takes a screenshot when a step f
 each site writes to a folder of that name inside it, and pictures are not compared.
 
 `--html <file>` writes a self-contained page of what differs, as [`snap report`](#a-page-of-the-changes) does for snapshots: a section for each journey
-whose transcripts differ in a way no rule explains (with the message above, rule suggestions included), and one for each screenshot that differs,
+whose transcripts differ in a way no rule explains, and one for each screenshot that differs,
 with the baseline, the target, the diff and the zoom. `--pr-artifact` publishes it to the pull request under the name `site-compare`
 (`--pr-artifact-name` changes it, `--dry-run` says what would be published), and `--redact` and `--no-images` work as they do for `snap report`.
 When nothing differs nothing is written or published, and the exit code is the comparison's own.
+
+A journey is not shown as the console's wall of text. The page lays out its **steps** as a list, in order, each marked *unchanged*, *differs*, *only in the
+target* or *only in the baseline*, with the step the comparison **fails at** highlighted, and under each differing step a table of what changed and a side by
+side diff of that step's lines. Steps are matched by position. The rules that would explain the differences, and the rules that matched nothing, are
+blocks of their own below the steps.
 
 `snap http compare` does the same for `.http` files:
 

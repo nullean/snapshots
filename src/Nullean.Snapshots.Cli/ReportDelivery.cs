@@ -69,7 +69,7 @@ internal sealed class ReportDelivery(
 		env.TryGetValue("GITHUB_RUN_ID", out var run);
 		env.TryGetValue("GITHUB_SHA", out var commit);
 		var runUrl = server is { Length: > 0 } && repository is { Length: > 0 } && run is { Length: > 0 } ? $"{server}/{repository}/actions/runs/{run}" : null;
-		return new ReportProvenance(commit, runUrl, ToolVersion());
+		return new ReportProvenance(commit, runUrl, ToolVersion(), BlobLinks.ForJob(fileSystem, env, root));
 	}
 
 	/// <summary>

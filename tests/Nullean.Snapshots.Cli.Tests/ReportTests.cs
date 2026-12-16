@@ -300,7 +300,7 @@ public partial class ReportTests : IDisposable
 
 		var page = Page();
 		Embedded(page).Should().BeEmpty();
-		page.Should().NotContain("<img").And.Contain("--no-images");
+		page.Should().NotContain("data:image/png").And.Contain("--no-images");
 	}
 
 	[Test]
@@ -418,9 +418,77 @@ public partial class ReportTests : IDisposable
 		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var page = Page();
-		page.Should().Contain("<div class=\"difview\" data-view=\"unified\">").And.Contain("<table class=\"diff sbs\">");
+		page.Should().Contain("<div class=\"difview\" data-view=\"side\">").And.Contain("<table class=\"diff sbs\">");
 		page.Should().Contain("<td class=\"del\">two</td><td class=\"add\">2</td>").And.Contain("<td class=\"empty\"></td><td class=\"add\">");
 		page.Should().Contain("<td class=\"ctx\">one</td><td class=\"ctx\">one</td>");
+	}
+
+	[Test]
+	public async Task TheHeaderCarriesTheAnimatedMarkAsAnImageSoThePolicyNeedsNoStyleForIt()
+	{
+		Text("Table", "a\n", "b\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		var page = Page();
+		page.Should().Contain("<img class=\"logo\" alt=\"snapshots\"").And.Contain("data:image/svg+xml;base64,");
+		page.Should().NotContain("<svg", "an inline svg would carry its own <style>, which the policy does not allow");
+	}
+
+	[Test]
+	public async Task AVerifiedPathLinksToItsFileOnTheBranchTheTestsRanOn()
+	{
+		Text("Table", "a\n", "b\n");
+		_env["GITHUB_SERVER_URL"] = "https://github.com";
+		_env["GITHUB_REPOSITORY"] = "acme/shop";
+		_env["GITHUB_HEAD_REF"] = "feature/cart";
+		_env["GITHUB_WORKSPACE"] = Root;
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page()
+			.Should()
+			.Contain("<a href=\"https://github.com/acme/shop/blob/feature/cart/tests/Acme.Tests/.snapshots/Rendering/Table.verified.txt\"")
+			.And
+			.NotContain("blob/feature/cart/.artifacts", "a received file is not in the repository");
+	}
+
+	[Test]
+	public async Task APullRequestFromAForkLinksToTheForksBranch()
+	{
+		Text("Table", "a\n", "b\n");
+		_env["GITHUB_SERVER_URL"] = "https://github.com";
+		_env["GITHUB_REPOSITORY"] = "acme/shop";
+		_env["GITHUB_EVENT_NAME"] = "pull_request";
+		_env["GITHUB_EVENT_PATH"] = "/event.json";
+		_fs.AddFile("/event.json", new("""{"pull_request":{"head":{"ref":"fix-it","repo":{"full_name":"ada/shop"}}}}"""));
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("https://github.com/ada/shop/blob/fix-it/tests/Acme.Tests/");
+	}
+
+	[Test]
+	public async Task WithoutAGitHubEnvironmentPathsAreNotLinked()
+	{
+		Text("Table", "a\n", "b\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().NotContain("<a href=");
+	}
+
+	[Test]
+	public async Task AServerThatIsNotHttpsGetsNoLinks()
+	{
+		Text("Table", "a\n", "b\n");
+		_env["GITHUB_SERVER_URL"] = "javascript:alert(1)//";
+		_env["GITHUB_REPOSITORY"] = "acme/shop";
+		_env["GITHUB_SHA"] = "0123456789abcdef";
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().NotContain("<a href=").And.NotContain("javascript:");
 	}
 }
 

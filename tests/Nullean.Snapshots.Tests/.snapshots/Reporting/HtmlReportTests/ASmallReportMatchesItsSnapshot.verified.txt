@@ -9,6 +9,7 @@
 </head>
 <body>
 <header>
+<img class="logo" alt="snapshots" width="184" height="64" src="(the logo)">
 <h1>Snapshot changes</h1>
 <p class="summary">4 snapshots differ: 2 changed, 1 new, 1 only listed.</p>
 <p class="hint">Review and accept locally with <code>snap review</code>. Nothing here is accepted for you.</p>
@@ -26,7 +27,7 @@
 <summary><span class="badge changed">changed</span> <span class="badge kind">text</span> <span class="key">A/Rendering/TableTests/Renders</span></summary>
 <div class="body">
 <p class="paths"><span>verified <code>tests/A/.snapshots/X.verified.txt</code></span> <span>received <code>.artifacts/.snapshots/received/A/X.received.txt</code></span></p>
-<div class="difview" data-view="unified">
+<div class="difview" data-view="side">
 <pre class="diff unified"><code><span class="l hunk">@@ line 1 @@</span><span class="l del">-old</span><span class="l add">+&lt;td&gt;Kibana&lt;/td&gt;</span></code></pre>
 <table class="diff sbs"><tbody>
 <tr><td class="hunk" colspan="2">@@ line 1 @@</td></tr>
@@ -40,7 +41,7 @@
 <summary><span class="badge new">new</span> <span class="badge kind">text</span> <span class="key">A/Rendering/ListTests/Renders</span></summary>
 <div class="body">
 <p class="paths"><span>no verified file yet</span> <span>received <code>.artifacts/.snapshots/received/A/X.received.txt</code></span></p>
-<div class="difview" data-view="unified">
+<div class="difview" data-view="side">
 <pre class="diff unified"><code><span class="l hunk">@@ line 1 @@</span><span class="l add">+new</span></code></pre>
 <table class="diff sbs"><tbody>
 <tr><td class="hunk" colspan="2">@@ line 1 @@</td></tr>
@@ -72,7 +73,7 @@
 <footer>
 <p>Written by <code>snap 1.2.3</code> for commit <code>0123456789ab</code> in <a href="https://github.com/acme/shop/actions/runs/42" rel="noreferrer noopener">this workflow run</a>.</p>
 <p>2 values were masked as *** because they looked like credentials.</p>
-<p class="digest">Report data SHA-256 <code>dc5aadc0da0c9b08549e39f2c357a046225efdc1b32e2f9208a9c0e736fb7340</code></p>
+<p class="digest">Report data SHA-256 <code>c1ca21b1cab46133c89b8cab667b2be85513400065807812bbd749a6ce108747</code></p>
 </footer>
 <script>(the page's script)</script>
 </body>

@@ -587,4 +587,41 @@ public class JourneyCompareTests
 
 		run.Error.Should().Contain("is not a valid regular expression");
 	}
+
+	[Test]
+	public async Task AJourneyShowsItsStepsAndTheOneItFailedAt()
+	{
+		var env = new Dictionary<string, string?>
+		{
+			["GITHUB_SERVER_URL"] = "https://github.com",
+			["GITHUB_REPOSITORY"] = "acme/shop",
+			["GITHUB_REF_TYPE"] = "branch",
+			["GITHUB_REF_NAME"] = "main",
+		};
+		var run = new Run { Report = Options(env) };
+		const string footer = "## snapshot -c -s footer\nurl: {origin}/index.html\n- contentinfo \"Footer\"\n";
+		run.Prod = file => new JourneyTranscript(file, ProdNav + footer, null);
+		run.Preview = file => new JourneyTranscript(file, PreviewNav + footer, null);
+
+		(await run.Compare()).Should().Be(1);
+
+		var page = Page(run);
+		page.Should().Contain("<h3 class=\"section\">Steps <span class=\"count\">2 steps, 1 differ, fails at #1</span></h3>");
+		page.Should().Contain("<li class=\"step changed failed\">").And.Contain("fails here").And.Contain("<li class=\"step same\">");
+		page.Should().Contain("<h3 class=\"section\">Rules that would explain them</h3>").And.Contain("added link &quot;What&#39;s new&quot;");
+		page.Should().Contain("1 difference(s) no rule explains");
+		page.Should().NotContain("Journey differs between baseline and target", "the message is laid out, not pasted");
+		page.Should().Contain("https://github.com/acme/shop/blob/main/");
+	}
+
+	[Test]
+	public async Task AStepOnlyOneSiteHasIsMarkedAddedOrRemoved()
+	{
+		var run = new Run { Report = Options() };
+		run.Preview = file => new JourneyTranscript(file, ProdNav + "## snapshot -c -s footer\nurl: {origin}/index.html\n- contentinfo \"Footer\"\n", null);
+
+		await run.Compare();
+
+		Page(run).Should().Contain("<li class=\"step added").And.Contain("only in the target");
+	}
 }
