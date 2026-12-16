@@ -369,32 +369,9 @@ jobs:
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
       - name: Build and push
-        working-directory: ${{ runner.temp }}/context
         env:
           VERSION: ${{ github.event.release.tag_name }}
-        run: |
-          image=ghcr.io/nullean/snap
-          tags=("$VERSION")
-          # 0.27.0 also moves 0.27, 0 and latest; a pre-release (0.28.0-beta.1) is only itself.
-          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
-            tags+=("${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}" latest)
-          fi
-          # One image per architecture, then a manifest that names both. The default builder is used because the multi-platform one boots a
-          # buildkit image from Docker Hub, whose rate limit (HTTP 429) failed the release of 0.28.0; this needs nothing from Docker Hub.
-          # Nothing is run in the build (the Dockerfile only copies), so building the other architecture needs no emulation.
-          labels=(
-            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY"
-            --label org.opencontainers.image.version="$VERSION"
-            --label org.opencontainers.image.description="snap, the Nullean.Snapshots CLI, as a native binary on distroless"
-            --label org.opencontainers.image.licenses=MIT
-          )
-          for arch in amd64 arm64; do
-            docker build --platform "linux/$arch" "${labels[@]}" --tag "$image:$VERSION-$arch" .
-            docker push "$image:$VERSION-$arch"
-          done
-          for tag in "${tags[@]}"; do
-            docker buildx imagetools create --tag "$image:$tag" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
-          done
+        run: build/container-push.sh "$RUNNER_TEMP/context" "$VERSION" "$GITHUB_REPOSITORY"
 
   # Publishing to nuget.org: publishing the release-drafter draft releases, and the packages go out only once main-green has
   # seen main's run on the released commit pass. Pushing a tag on its own publishes nothing. A failed run can be re-run:
