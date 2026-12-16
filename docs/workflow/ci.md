@@ -19,6 +19,7 @@ unless `ArtifactsPath` says otherwise), so uploading it is enough:
   with:
     name: received-snapshots
     path: artifacts/.snapshots/received/
+    include-hidden-files: true # `.snapshots` starts with a dot, and upload-artifact skips those by default
 ```
 
 Download that into the same place locally and `snap review` picks it up.
@@ -71,6 +72,41 @@ in the report. A stale rule only warns when the comparison did not prune.
 ```yaml
 - run: snap http run 'tests/Shop.Tests/http/**/*.http' --env ci --junit artifacts/http.xml
 ```
+
+## Showing the changes on the pull request
+
+GitHub's [pull request artifacts](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts) (public preview) add an
+**Artifacts** tab to a pull request that shows a page you publish, tied to the commit it describes. `snap report --pr-artifact` publishes
+the [report](snap.md#a-page-of-the-changes) of what your snapshots changed there, so a reviewer sees the diffs and the before and after
+pictures without downloading anything. Turn the preview on for your account first (profile picture, **Feature preview**,
+**Pull Request Artifacts**), and give the job a token that can write to the pull request:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  - run: dotnet test
+  - if: ${{ !cancelled() }}
+    run: snap report --pr-artifact
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+```
+
+- **Only when something differs.** With no pending snapshot nothing is published and no request is made: a green run adds no "no changes" page.
+  Each version is tied to the head commit, and the pull request's list shows the versions of the current head, so a fix that makes the tests pass
+  stops showing the old report.
+- **One name per report.** The artifact is `snapshots` unless `--pr-artifact-name` says otherwise, and publishing again under a name saves a new
+  version of it. Give each leg of a matrix its own name (`--pr-artifact-name "snapshots-${{ matrix.os }}"`).
+- **A refusal is a warning, never a failure.** No token, a token without `pull-requests: write`, a repository without the preview, GitHub not
+  reachable: the step prints why (an annotation on GitHub Actions) and exits 0. `--dry-run` shows what would be published without publishing, and
+  needs no token. Add `--html <file>` to write the page too, for `actions/upload-artifact`.
+- **What it checks before it sends.** The pull request must be open and still at the commit the job ran for (a newer push publishes its own report),
+  and its base must be this repository. The token comes from `GITHUB_TOKEN` in the environment, never from an argument, is sent only to the
+  host of `GITHUB_API_URL` and only over https, and follows no redirect.
+- **Not from `pull_request_target`, and not from a fork's pull request.** A `pull_request_target` job holds a token that can write while running the
+  pull request's code, so `snap report` refuses it. A fork's `pull_request` token is read-only, so there is nothing to publish with.
 
 ## Line endings
 

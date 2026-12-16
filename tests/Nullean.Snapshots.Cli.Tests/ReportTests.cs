@@ -51,21 +51,21 @@ public partial class ReportTests : IDisposable
 	private string Page() => _fs.File.ReadAllText(P("report.html"));
 
 	[Test]
-	public void WithNothingPendingNoReportIsWrittenAndItIsNotAFailure()
+	public async Task WithNothingPendingNoReportIsWrittenAndItIsNotAFailure()
 	{
-		Cli().Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		_fs.File.Exists(P("report.html")).Should().BeFalse("a report that says nothing changed is noise");
 		_out.ToString().Should().Contain("No pending snapshots: no report written.");
 	}
 
 	[Test]
-	public void WritesTheDiffOfEachPendingSnapshotAndNamesHowToAcceptIt()
+	public async Task WritesTheDiffOfEachPendingSnapshotAndNamesHowToAcceptIt()
 	{
 		Text("Table", "a\nb\nc\n", "a\n<B onclick=x>\nc\n");
 		Text("List", "", "new\n");
 
-		Cli().Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		var page = Page();
 		page.Should().Contain("2 snapshots differ: 1 changed, 1 new");
@@ -77,22 +77,22 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void ItNeedsAFileToWriteTo()
+	public async Task ItNeedsAFileToWriteTo()
 	{
 		Text("Table", "a\n", "b\n");
 
-		Cli().Report(html: null, images: true, redact: null).Should().Be(ExitCode.Usage);
+		(await Cli().ReportAsync(html: null, images: true, redact: null)).Should().Be(ExitCode.Usage);
 
 		_err.ToString().Should().Contain("Pass --html <file>");
 	}
 
 	[Test]
-	public void MasksCredentialsInTheTextBeforeTheyAreWritten()
+	public async Task MasksCredentialsInTheTextBeforeTheyAreWritten()
 	{
 		_env["DEPLOY_TOKEN"] = "an-env-token-value";
 		Text("Headers", "authorization: Bearer old\n", $"authorization: Bearer new\nx-github: {Token}\nenv: an-env-token-value\n");
 
-		Cli().Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		var page = Page();
 		page.Should().NotContain(Token).And.NotContain("Bearer new").And.NotContain("an-env-token-value");
@@ -102,61 +102,61 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void ACustomPatternIsMaskedToo()
+	public async Task ACustomPatternIsMaskedToo()
 	{
 		Text("Ids", "id acme-1\n", "id acme-1234\n");
 
-		Cli().Report("report.html", images: true, redact: ["acme-[0-9]{4}"]).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: ["acme-[0-9]{4}"])).Should().Be(ExitCode.Ok);
 
 		Page().Should().NotContain("acme-1234").And.Contain("id ***");
 	}
 
 	[Test]
-	public void AnInvalidPatternIsAUsageError()
+	public async Task AnInvalidPatternIsAUsageError()
 	{
 		Text("Ids", "a\n", "b\n");
 
-		Cli().Report("report.html", images: true, redact: ["(unclosed"]).Should().Be(ExitCode.Usage);
+		(await Cli().ReportAsync("report.html", images: true, redact: ["(unclosed"])).Should().Be(ExitCode.Usage);
 
 		_fs.File.Exists(P("report.html")).Should().BeFalse();
 		_err.ToString().Should().Contain("'(unclosed' is not a valid regular expression");
 	}
 
 	[Test]
-	public void ASecretThatChangedLooksUnchangedSoNeitherValueIsShown()
+	public async Task ASecretThatChangedLooksUnchangedSoNeitherValueIsShown()
 	{
 		_env["DEPLOY_TOKEN"] = "old-token-value";
 		Text("Same", "k: old-token-value\n", "k: old-token-value\n");
 		Text("Rotated", "k: old-token-value\n", "k: ***\n");
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		Page().Should().Contain("differ only in values masked in this report");
 	}
 
 	[Test]
-	public void OnGitHubActionsEachMaskedValueIsRegisteredWithTheRunnerSoTheLogHidesItToo()
+	public async Task OnGitHubActionsEachMaskedValueIsRegisteredWithTheRunnerSoTheLogHidesItToo()
 	{
 		_env["GITHUB_ACTIONS"] = "true";
 		Text("Headers", "a\n", $"{Token}\n");
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		_out.ToString().ReplaceLineEndings("\n").Split('\n').Should().Contain($"::add-mask::{Token}");
 	}
 
 	[Test]
-	public void OffGitHubActionsNothingIsRegisteredWithARunner()
+	public async Task OffGitHubActionsNothingIsRegisteredWithARunner()
 	{
 		Text("Headers", "a\n", $"{Token}\n");
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		_out.ToString().Should().NotContain("::add-mask::");
 	}
 
 	[Test]
-	public void StaleReceivedFilesAreOutputOfAnEarlierRunSoTheyAreLeftOut()
+	public async Task StaleReceivedFilesAreOutputOfAnEarlierRunSoTheyAreLeftOut()
 	{
 		var start = new DateTime(2026, 11, 11, 12, 0, 0, DateTimeKind.Utc);
 		_fs.AddFile(Received(RunManifest.FileName), new(RunManifest.Header(new DateTimeOffset(start))));
@@ -165,7 +165,7 @@ public partial class ReportTests : IDisposable
 		Text("Fresh", "a\n", "b\n");
 		_fs.File.SetLastWriteTimeUtc(Received("Rendering", "Fresh.received.txt"), start.AddMinutes(3));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var page = Page();
 		page.Should().Contain("Acme.Tests/Rendering/Fresh").And.NotContain("Acme.Tests/Rendering/Old").And.NotContain("mutated");
@@ -173,44 +173,44 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void OnlyStaleFilesMeansNoReport()
+	public async Task OnlyStaleFilesMeansNoReport()
 	{
 		var start = new DateTime(2026, 11, 11, 12, 0, 0, DateTimeKind.Utc);
 		_fs.AddFile(Received(RunManifest.FileName), new(RunManifest.Header(new DateTimeOffset(start))));
 		Text("Old", "a\n", "mutated\n");
 		_fs.File.SetLastWriteTimeUtc(Received("Rendering", "Old.received.txt"), start.AddHours(-1));
 
-		Cli().Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		_fs.File.Exists(P("report.html")).Should().BeFalse();
 	}
 
 	[Test]
-	public void ALargeDiffIsCutAndSaysHowMuch()
+	public async Task ALargeDiffIsCutAndSaysHowMuch()
 	{
 		Text("Big", "", string.Concat(Enumerable.Range(0, 1000).Select(i => $"line {i}\n")));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		Page().Should().Contain("more diff lines are not shown").And.Contain("line 0").And.NotContain("line 999");
 	}
 
 	[Test]
-	public void AFileTooLargeToDiffIsSaidNotRead()
+	public async Task AFileTooLargeToDiffIsSaidNotRead()
 	{
 		_fs.AddFile(Received("Rendering", "Huge.received.txt"), new(new string('x', (int)Nullean.Snapshots.Reporting.ReportLimits.MaxTextBytes + 1)));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		Page().Should().Contain("too large to show here");
 	}
 
 	[Test]
-	public void WritesOutsideTheRootOnlyWhereAskedAndCreatesTheFolder()
+	public async Task WritesOutsideTheRootOnlyWhereAskedAndCreatesTheFolder()
 	{
 		Text("Table", "a\n", "b\n");
 
-		Cli().Report(P("out", "deep", "report.html"), images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync(P("out", "deep", "report.html"), images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		_fs.File.Exists(P("out", "deep", "report.html")).Should().BeTrue();
 	}
@@ -249,11 +249,11 @@ public partial class ReportTests : IDisposable
 	private static partial Regex EmbeddedPicture();
 
 	[Test]
-	public void AnImageSnapshotShowsItsPicturesAndTheDiffTheTestWrote()
+	public async Task AnImageSnapshotShowsItsPicturesAndTheDiffTheTestWrote()
 	{
 		Image(Png(shade: 0x10), Png(shade: 0xF0), ("diff", Png(shade: 0x80)), ("zoom", Png(shade: 0x90)));
 
-		Cli().Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		var page = Page();
 		page.Should().Contain("data-has=\"diff received verified zoom\"").And.Contain("data-mode=\"zoom\"");
@@ -261,13 +261,13 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void EveryEmbeddedPictureIsEncodedAgainSoNoMetadataOrTrailingBytesTravel()
+	public async Task EveryEmbeddedPictureIsEncodedAgainSoNoMetadataOrTrailingBytesTravel()
 	{
 		var withBaggage = PngWithBaggage(Png());
 		Encoding.ASCII.GetString(withBaggage).Should().Contain("SECRETMETADATA").And.Contain("TRAILINGSECRET", "the fixture does hide something");
 		Image(withBaggage, withBaggage, ("diff", withBaggage));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var pictures = Embedded(Page()).ToList();
 		pictures.Should().HaveCount(3);
@@ -280,11 +280,11 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void AFileThatIsNotAPngIsNotEmbedded()
+	public async Task AFileThatIsNotAPngIsNotEmbedded()
 	{
 		Image(Png(), Encoding.ASCII.GetBytes("\0<script>alert(1)</script>"));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var page = Page();
 		Embedded(page).Should().HaveCount(1, "only the verified picture is valid");
@@ -292,11 +292,11 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void NoImagesLeavesEveryPictureOutAndSaysSo()
+	public async Task NoImagesLeavesEveryPictureOutAndSaysSo()
 	{
 		Image(Png(), Png(shade: 0xF0), ("diff", Png()));
 
-		Cli().Report("report.html", images: false, redact: null);
+		await Cli().ReportAsync("report.html", images: false, redact: null);
 
 		var page = Page();
 		Embedded(page).Should().BeEmpty();
@@ -304,14 +304,14 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void APictureOverTheLimitIsLeftOutAndTheRestStay()
+	public async Task APictureOverTheLimitIsLeftOutAndTheRestStay()
 	{
 		// Noise does not compress: a 700 x 700 one is over 1.5 MiB as a PNG.
 		var noise = new byte[700 * 700 * 4];
 		new Random(7).NextBytes(noise);
 		Image(Png(), Png(shade: 0xF0), ("diff", Nullean.Snapshots.Images.Png.Encode(new RgbaImage(700, 700, noise))));
 
-		Cli().Report("report.html", images: true, redact: null);
+		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var page = Page();
 		Embedded(page).Should().HaveCount(2);
@@ -319,7 +319,7 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
-	public void ASymlinkOutOfTheRootIsSkippedNotFollowed()
+	public async Task ASymlinkOutOfTheRootIsSkippedNotFollowed()
 	{
 		if (OperatingSystem.IsWindows())
 			return; // creating a symlink needs a privilege a runner may not have
@@ -342,7 +342,7 @@ public partial class ReportTests : IDisposable
 
 			var cli = new SnapCli(real, repo, _out, _err, _env);
 
-			cli.Report("report.html", images: true, redact: null).Should().Be(ExitCode.Ok);
+			(await cli.ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 			var page = real.File.ReadAllText(real.Path.Combine(repo, "report.html"));
 			page.Should().Contain("Acme.Tests/Fine").And.NotContain("TOPSECRET");

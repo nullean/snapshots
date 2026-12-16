@@ -18,12 +18,24 @@ internal sealed class SnapCommands
 	/// Write a self-contained HTML page of the pending snapshots' changes: text diffs and, for image snapshots, the pictures with
 	/// their diff. Credentials are masked and pictures re-encoded first. Writes nothing when nothing differs.
 	/// </summary>
-	/// <param name="html">The file to write.</param>
+	/// <param name="html">The file to write. Optional with --pr-artifact.</param>
 	/// <param name="noImages">Leave pictures out: for a suite whose screenshots may show secrets, which cannot be masked.</param>
 	/// <param name="redact">A regular expression whose matches are masked too. Repeat it for more.</param>
+	/// <param name="prArtifact">Publish the report to the pull request this GitHub Actions job runs for, as a pull request artifact. Needs GITHUB_TOKEN with pull-requests: write. Publishes nothing when nothing differs, and a refusal is a warning, not a failure.</param>
+	/// <param name="prArtifactName">The artifact's name: a re-run under the same name saves a new version of it. Use one per matrix leg.</param>
+	/// <param name="dryRun">With --pr-artifact: say what would be published and publish nothing.</param>
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
-	public static int Report(string? html = null, bool noImages = false, string[]? redact = null, string? root = null) =>
-		Cli(root).Report(html, !noImages, redact);
+	/// <param name="cancellationToken">Cancels a publish in progress.</param>
+	public static Task<int> Report(
+		string? html = null,
+		bool noImages = false,
+		string[]? redact = null,
+		bool prArtifact = false,
+		string prArtifactName = "snapshots",
+		bool dryRun = false,
+		string? root = null,
+		CancellationToken cancellationToken = default
+	) => Cli(root).ReportAsync(html, !noImages, redact, prArtifact, prArtifactName, dryRun, cancellationToken);
 
 	/// <summary>Show how a received snapshot differs from its verified file.</summary>
 	/// <param name="key">A key from 'snap status', any unique suffix of one, or a glob.</param>
