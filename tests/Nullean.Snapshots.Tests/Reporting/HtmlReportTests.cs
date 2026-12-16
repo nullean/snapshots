@@ -68,6 +68,7 @@ public partial class HtmlReportTests
 		page = ScriptElement().Replace(page, "<script>(the page's script)</script>");
 		page = HashInPolicy().Replace(page, "sha256-(hash)");
 		page = LogoSource().Replace(page, "src=\"(the logo)\"");
+		page = ControlId().Replace(page, "$1(n)");
 		page.Should().MatchSnapshot();
 	}
 
@@ -143,6 +144,41 @@ public partial class HtmlReportTests
 			.Contain("<span class=\"l add\">+<mark>Hi</mark>, Kibana!</span>");
 		html.Should().Contain("<td class=\"del\"><mark>Hello</mark>, Kibana!</td><td class=\"add\"><mark>Hi</mark>, Kibana!</td>");
 		html.Should().Contain("<span class=\"l del\">-gone entirely</span>", "a line nothing replaced is not an edit");
+	}
+
+	[Test]
+	public void EveryFilterIsARadioButtonWithALabelAndARuleSoItWorksWithoutScript()
+	{
+		var html = HtmlReport.Render(Report(Text("A/B/C", "+x"), Text("A/B/D", "+y", isNew: true), Text("A/B/E", "+z") with { KindName = "json" }));
+		var style = StyleElement().Match(html).Groups[1].Value;
+
+		var radios = FilterRadio().Matches(html).Select(m => m.Groups[1].Value).ToList();
+		radios.Should().BeEquivalentTo(["s-all", "s-changed", "s-new", "k-all", "k-0", "k-1"]);
+		foreach (var id in radios)
+		{
+			html.Should().Contain($"<label for=\"{id}\">", "a radio without its label cannot be clicked");
+			style.Should().Contain($"#{id}:checked~header label[for={id}]", "the checked option is marked");
+		}
+
+		style.Should().Contain("#s-new:checked~main .entry:not([data-state=new]){display:none}");
+		style.Should().Contain("#k-1:checked~main .entry:not([data-kind=\"text\"]){display:none}");
+		html
+			.IndexOf("<input type=\"radio\" class=\"flt\"", StringComparison.Ordinal)
+			.Should()
+			.BeLessThan(html.IndexOf("<header>", StringComparison.Ordinal), "the rules reach the entries as later siblings");
+	}
+
+	[Test]
+	public void AKindThatIsNotAPlainWordGetsNoFilterSoItCannotReachASelector()
+	{
+		var html = HtmlReport.Render(Report(
+			Text("A/B/C", "+x") with { KindName = "a\"]{x" },
+			Text("A/B/D", "+y") with { KindName = "ok" },
+			Text("A/B/E", "+z") with { KindName = "fine" }
+		));
+
+		StyleElement().Match(html).Groups[1].Value.Should().NotContain("a\"]{x");
+		FilterRadio().Matches(html).Select(m => m.Groups[1].Value).Should().Contain("k-1").And.NotContain("k-2");
 	}
 
 	[Test]
@@ -233,8 +269,15 @@ public partial class HtmlReportTests
 	[GeneratedRegex("<script", RegexOptions.IgnoreCase)]
 	private static partial Regex ScriptStart();
 
+	// The id of a view switch is where it is in the page: it changes with anything above it.
+	[GeneratedRegex(@"(?<=[\s""])([vm])\d+(?=[-""])")]
+	private static partial Regex ControlId();
+
 	[GeneratedRegex("src=\"data:image/svg\\+xml;base64,[A-Za-z0-9+/=]+\"")]
 	private static partial Regex LogoSource();
+
+	[GeneratedRegex("<input type=\"radio\" class=\"flt\" name=\"[a-z]+\" id=\"([^\"]+)\"")]
+	private static partial Regex FilterRadio();
 
 	[GeneratedRegex("<img", RegexOptions.IgnoreCase)]
 	private static partial Regex ImageStart();

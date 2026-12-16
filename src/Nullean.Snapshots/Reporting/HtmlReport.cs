@@ -9,7 +9,7 @@ namespace Nullean.Snapshots.Reporting;
 /// Renders a <see cref="ChangeReport"/> as one self-contained HTML page: no network, no external file. Everything that came from
 /// a snapshot is HTML-encoded and shown as text (a received <c>.html</c> snapshot is source here, never rendered), and a
 /// Content-Security-Policy allows only this page's own style and script, which it names by hash, and <c>data:</c> pictures. The
-/// page reads fine without its script; the script adds filters and the picture modes that need a slider.
+/// page reads fine without its script; the filters and the views are CSS on radio buttons, and the script only adds the slider of swipe and onion skin.
 /// </summary>
 internal static class HtmlReport
 {
@@ -23,13 +23,15 @@ internal static class HtmlReport
 		Omitted(body, report);
 		Footer(body, report);
 
+		// The filters are CSS on radio buttons, so they work where the page's script does not run: the rules per option are made here.
+		var style = Style + FilterStyle(report);
 		var csp =
-			$"default-src 'none'; img-src data:; style-src 'sha256-{Hash(Style)}'; script-src 'sha256-{Hash(Script)}'; base-uri 'none'; form-action 'none'";
+			$"default-src 'none'; img-src data:; style-src 'sha256-{Hash(style)}'; script-src 'sha256-{Hash(Script)}'; base-uri 'none'; form-action 'none'";
 		var page = new StringBuilder();
 		page.Append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
 		page.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
 		page.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"").Append(Encode(csp)).Append("\">\n");
-		page.Append("<title>Snapshot changes</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n");
+		page.Append("<title>Snapshot changes</title>\n<style>").Append(style).Append("</style>\n</head>\n<body>\n");
 		page.Append(body);
 		page.Append("<script>").Append(Script).Append("</script>\n</body>\n</html>\n");
 		return page.ToString();
@@ -52,6 +54,23 @@ internal static class HtmlReport
 		var added = report.Entries.Count(e => e.IsNew);
 		var changed = report.Entries.Count - added;
 		var total = report.Entries.Count + report.OmittedKeys.Count;
+		if (report.Entries.Count > 1)
+		{
+			// The radio buttons come first so the rules can reach the header's labels and the entries as their later siblings.
+			Radio(html, "state", "s-all", true);
+			if (changed > 0)
+				Radio(html, "state", "s-changed", false);
+			if (added > 0)
+				Radio(html, "state", "s-new", false);
+			var filterKinds = FilterKinds(report);
+			if (filterKinds.Count > 1)
+			{
+				Radio(html, "kind", "k-all", true);
+				for (var i = 0; i < filterKinds.Count; i++)
+					Radio(html, "kind", $"k-{i}", false);
+			}
+		}
+
 		html.Append("<header>\n").Append(Logo()).Append("<h1>Snapshot changes</h1>\n<p class=\"summary\">");
 		html.Append(total.ToString(CultureInfo.InvariantCulture)).Append(total == 1 ? " snapshot differs" : " snapshots differ");
 		html.Append(": ").Append(changed.ToString(CultureInfo.InvariantCulture)).Append(" changed, ");
@@ -63,17 +82,17 @@ internal static class HtmlReport
 		if (report.Entries.Count > 1)
 		{
 			html.Append("<nav class=\"filters\" aria-label=\"Filter\">\n");
-			Filter(html, "state", "all", "All", true);
+			Filter(html, "s-all", "All");
 			if (changed > 0)
-				Filter(html, "state", "changed", "Changed", false);
+				Filter(html, "s-changed", "Changed");
 			if (added > 0)
-				Filter(html, "state", "new", "New", false);
-			var kinds = report.Entries.Select(e => e.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+				Filter(html, "s-new", "New");
+			var kinds = FilterKinds(report);
 			if (kinds.Count > 1)
 			{
-				Filter(html, "kind", "all", "Any kind", true);
-				foreach (var kind in kinds)
-					Filter(html, "kind", kind, kind, false);
+				Filter(html, "k-all", "Any kind");
+				for (var i = 0; i < kinds.Count; i++)
+					Filter(html, $"k-{i}", kinds[i]);
 			}
 
 			html.Append("</nav>\n");
@@ -82,22 +101,65 @@ internal static class HtmlReport
 		html.Append("</header>\n<main>\n");
 	}
 
-	private static void Filter(StringBuilder html, string group, string value, string label, bool on) =>
+	private static void Radio(StringBuilder html, string group, string id, bool on, string css = "flt") =>
 		html
-			.Append("<button type=\"button\" data-group=\"")
+			.Append("<input type=\"radio\" class=\"")
+			.Append(css)
+			.Append("\" name=\"")
 			.Append(group)
-			.Append("\" data-value=\"")
-			.Append(Encode(value))
+			.Append("\" id=\"")
+			.Append(id)
 			.Append('"')
-			.Append(on ? " class=\"on\" aria-pressed=\"true\"" : " aria-pressed=\"false\"")
-			.Append('>')
-			.Append(Encode(label))
-			.Append("</button>\n");
+			.Append(on ? " checked" : string.Empty)
+			.Append(">\n");
+
+	private static void Filter(StringBuilder html, string id, string label) =>
+		html.Append("<label for=\"").Append(id).Append("\">").Append(Encode(label)).Append("</label>\n");
+
+	/// <summary>The kinds a filter is made for: plain words only, since the rule for each names it in a selector.</summary>
+	private static List<string> FilterKinds(ChangeReport report) =>
+		[
+			.. report
+				.Entries
+				.Select(e => e.Kind)
+				.Where(k => k.Length > 0 && k.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+				.Distinct(StringComparer.Ordinal)
+				.Order(StringComparer.Ordinal)
+		];
+
+	/// <summary>
+	/// The rules of the filters: a checked option marks its label and hides the entries that are not of its state or kind. Two groups hide
+	/// independently, so the two together show what matches both.
+	/// </summary>
+	private static string FilterStyle(ChangeReport report)
+	{
+		if (report.Entries.Count < 2)
+			return string.Empty;
+		var css = new StringBuilder("\n");
+
+		void Option(string id, string? hide)
+		{
+			css.Append('#').Append(id).Append(":checked~header label[for=").Append(id).Append("]{background:var(--fg);color:var(--bg)}");
+			css.Append('#').Append(id).Append(":focus-visible~header label[for=").Append(id).Append("]{outline:2px solid var(--accent);outline-offset:2px}");
+			if (hide is not null)
+				css.Append('#').Append(id).Append(":checked~main .entry:not(").Append(hide).Append("){display:none}");
+			css.Append('\n');
+		}
+
+		Option("s-all", null);
+		Option("s-changed", "[data-state=changed]");
+		Option("s-new", "[data-state=new]");
+		Option("k-all", null);
+		var kinds = FilterKinds(report);
+		for (var i = 0; i < kinds.Count; i++)
+			Option($"k-{i}", $"[data-kind=\"{kinds[i]}\"]");
+		return css.ToString();
+	}
 
 	private static void Entry(StringBuilder html, ChangeEntry entry, bool open, string? blobUrl)
 	{
 		var state = entry.IsNew ? "new" : "changed";
-		html.Append("<details class=\"entry\" data-state=\"").Append(state).Append("\" data-kind=\"").Append(entry.Kind).Append('"');
+		html.Append("<details class=\"entry\" data-state=\"").Append(state).Append("\" data-kind=\"").Append(Encode(entry.Kind)).Append('"');
 		if (open)
 			html.Append(" open");
 		html.Append(">\n<summary><span class=\"badge ").Append(state).Append("\">").Append(state).Append("</span> ");
@@ -151,8 +213,17 @@ internal static class HtmlReport
 
 	private static void Diff(StringBuilder html, IReadOnlyList<IReadOnlyList<string>> hunks, int hiddenLines)
 	{
-		// Both views are in the page once each; side by side is the default and the script adds the switch.
-		html.Append("<div class=\"difview\" data-view=\"side\">\n<pre class=\"diff unified\"><code>");
+		// Both views are in the page once each; side by side is the default, and a pair of radio buttons switches without script.
+		var id = "v" + html.Length.ToString(CultureInfo.InvariantCulture);
+		html.Append("<div class=\"difview\">\n");
+		Radio(html, id, id + "-s", true, "vw vs");
+		Radio(html, id, id + "-u", false, "vw vu");
+		html
+			.Append("<div class=\"modes\"><label class=\"ls\" for=\"")
+			.Append(id)
+			.Append("-s\">Side by side</label><label class=\"lu\" for=\"")
+			.Append(id)
+			.Append("-u\">Unified</label></div>\n<pre class=\"diff unified\"><code>");
 		foreach (var hunk in hunks)
 		{
 			Unified(html, hunk);
@@ -385,7 +456,7 @@ internal static class HtmlReport
 	}
 
 	/// <summary>
-	/// Each picture is in the page once: the modes are CSS on this container (<c>data-mode</c>), so side by side, swipe and onion skin
+	/// Each picture is in the page once: the modes are CSS on the checked radio button before them, so side by side, swipe and onion skin
 	/// do not triple the size.
 	/// </summary>
 	private static void Images(StringBuilder html, ChangeEntry entry)
@@ -393,14 +464,33 @@ internal static class HtmlReport
 		var roles = entry.Images.Select(i => i.Role).ToHashSet(StringComparer.Ordinal);
 		var mode = roles.Contains("zoom") ? "zoom" : roles.Contains("diff") ? "diff" : "side";
 		var both = roles.Contains("verified") && roles.Contains("received");
-		html
-			.Append("<div class=\"imgs\" data-mode=\"")
-			.Append(mode)
-			.Append("\" data-both=\"")
-			.Append(both ? "1" : "0")
-			.Append("\" data-has=\"")
-			.Append(string.Join(' ', roles.Order(StringComparer.Ordinal)))
-			.Append("\">\n");
+		var modes = new List<(string Mode, string Label)> { ("side", "Side by side") };
+		if (roles.Contains("diff"))
+			modes.Add(("diff", "Diff"));
+		if (roles.Contains("zoom"))
+			modes.Add(("zoom", "Zoom"));
+		if (both)
+		{
+			modes.Add(("swipe", "Swipe"));
+			modes.Add(("onion", "Onion skin"));
+		}
+
+		// The mode is a radio button, so it can be switched where the page's script does not run; the script only adds the slider.
+		var id = "m" + html.Length.ToString(CultureInfo.InvariantCulture);
+		html.Append("<div class=\"imgbox\">\n");
+		if (modes.Count > 1)
+		{
+			foreach (var (m, _) in modes)
+				Radio(html, id, $"{id}-{m}", m == mode, $"vw m-{m}");
+			html.Append("<div class=\"modes\">");
+			foreach (var (m, label) in modes)
+				html.Append("<label class=\"l-").Append(m).Append("\" for=\"").Append(id).Append('-').Append(m).Append("\">").Append(label).Append("</label>");
+			html.Append("</div>\n");
+		}
+		else
+			Radio(html, id, $"{id}-side", true, "vw m-side");
+
+		html.Append("<div class=\"imgs\" data-both=\"").Append(both ? "1" : "0").Append("\">\n");
 		foreach (var role in new[] { "verified", "received", "diff", "zoom" })
 		{
 			if (entry.Images.FirstOrDefault(i => i.Role == role) is not { } image)
@@ -417,7 +507,7 @@ internal static class HtmlReport
 				.Append("</figcaption></figure>\n");
 		}
 
-		html.Append("</div>\n");
+		html.Append("</div>\n</div>\n");
 	}
 
 	/// <summary>What a picture is called on the page: the entry's own names for its two sides, the role for the rest.</summary>
@@ -491,8 +581,7 @@ internal static class HtmlReport
 		.summary{margin:0;font-size:15px}.hint{margin:4px 0 12px;color:var(--muted)}
 		code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 		.filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
-		.filters button{font:inherit;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--fg);cursor:pointer}
-		.filters button.on{background:var(--fg);color:var(--bg)}
+		.filters label{font:inherit;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--fg);cursor:pointer;user-select:none}
 		.entry{border:1px solid var(--line);border-radius:8px;margin:0 0 12px;background:var(--bg)}
 		.entry[hidden]{display:none}
 		.entry>summary{cursor:pointer;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -509,7 +598,7 @@ internal static class HtmlReport
 		.tree{border-collapse:collapse;margin:8px 0;font-size:13px;width:100%}
 		.tree th,.tree td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
 		.tree td:last-child{white-space:pre-wrap;word-break:break-word}
-		.difview[data-view=unified] .sbs,.difview[data-view=side] .unified{display:none}
+		.difview>.vs:checked~.unified,.difview>.vu:checked~.sbs{display:none}
 		.section{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 4px;font-weight:500}
 		.section .count{text-transform:none;letter-spacing:0;color:var(--muted);margin-left:8px}
 		.paths a{color:var(--accent);text-decoration:none}.paths a:hover{text-decoration:underline}
@@ -544,16 +633,20 @@ internal static class HtmlReport
 		.imgs figure{margin:0 0 8px}
 		.imgs img{display:block;max-width:100%;height:auto;border:1px solid var(--line);background:repeating-conic-gradient(var(--panel) 0 25%,var(--bg) 0 50%) 0 0/16px 16px}
 		.imgs figcaption{color:var(--muted);font-size:12px;margin-top:2px}
-		.imgs[data-mode=side]{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-		.imgs[data-mode=side] figure[data-role=diff],.imgs[data-mode=side] figure[data-role=zoom]{display:none}
-		.imgs[data-mode=diff] figure:not([data-role=diff]),.imgs[data-mode=zoom] figure:not([data-role=zoom]){display:none}
-		.imgs[data-mode=swipe],.imgs[data-mode=onion]{position:relative;display:grid;width:fit-content;max-width:100%}
-		.imgs[data-mode=swipe] figure[data-role=diff],.imgs[data-mode=swipe] figure[data-role=zoom],.imgs[data-mode=onion] figure[data-role=diff],.imgs[data-mode=onion] figure[data-role=zoom]{display:none}
-		.imgs[data-mode=swipe] figure[data-role],.imgs[data-mode=onion] figure[data-role]{grid-area:1/1;margin:0}
-		.imgs[data-mode=swipe] figcaption,.imgs[data-mode=onion] figcaption{display:none}
+		.vw{position:absolute;opacity:0;width:0;height:0;margin:0}
+		.imgbox>.m-side:checked~.imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+		.imgbox>.m-side:checked~.imgs figure[data-role=diff],.imgbox>.m-side:checked~.imgs figure[data-role=zoom]{display:none}
+		.imgbox>.m-diff:checked~.imgs figure:not([data-role=diff]),.imgbox>.m-zoom:checked~.imgs figure:not([data-role=zoom]){display:none}
+		.imgbox>.m-swipe:checked~.imgs,.imgbox>.m-onion:checked~.imgs{position:relative;display:grid;width:fit-content;max-width:100%}
+		.imgbox>.m-swipe:checked~.imgs figure[data-role=diff],.imgbox>.m-swipe:checked~.imgs figure[data-role=zoom],.imgbox>.m-onion:checked~.imgs figure[data-role=diff],.imgbox>.m-onion:checked~.imgs figure[data-role=zoom]{display:none}
+		.imgbox>.m-swipe:checked~.imgs figure[data-role],.imgbox>.m-onion:checked~.imgs figure[data-role]{grid-area:1/1;margin:0}
+		.imgbox>.m-swipe:checked~.imgs figcaption,.imgbox>.m-onion:checked~.imgs figcaption{display:none}
+		.imgbox>.m-swipe:checked~.imgs figure[data-role=received]{clip-path:inset(0 50% 0 0)}
+		.imgbox>.m-onion:checked~.imgs figure[data-role=received]{opacity:.5}
 		.modes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
-		.modes button{font:inherit;font-size:12px;padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
-		.modes button.on{background:var(--fg);color:var(--bg)}
+		.modes label{font:inherit;font-size:12px;padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer;user-select:none}
+		.imgbox>.m-side:checked~.modes .l-side,.imgbox>.m-diff:checked~.modes .l-diff,.imgbox>.m-zoom:checked~.modes .l-zoom,.imgbox>.m-swipe:checked~.modes .l-swipe,.imgbox>.m-onion:checked~.modes .l-onion,.difview>.vs:checked~.modes .ls,.difview>.vu:checked~.modes .lu{background:var(--fg);color:var(--bg)}
+		.imgbox>.m-side:focus-visible~.modes .l-side,.imgbox>.m-diff:focus-visible~.modes .l-diff,.imgbox>.m-zoom:focus-visible~.modes .l-zoom,.imgbox>.m-swipe:focus-visible~.modes .l-swipe,.imgbox>.m-onion:focus-visible~.modes .l-onion,.difview>.vs:focus-visible~.modes .ls,.difview>.vu:focus-visible~.modes .lu{outline:2px solid var(--accent);outline-offset:2px}
 		.modes input{flex:1;min-width:140px;max-width:320px}
 		.omitted{border:1px dashed var(--line);border-radius:8px;padding:4px 12px;margin:16px 0}
 		footer{margin-top:32px;color:var(--muted);font-size:12px}footer p{margin:4px 0}
@@ -564,53 +657,21 @@ internal static class HtmlReport
 		"""
 
 		(function(){
-		var root=document.documentElement;root.classList.add('js');
-		var entries=[].slice.call(document.querySelectorAll('.entry'));
-		var active={state:'all',kind:'all'};
-		function apply(){entries.forEach(function(e){
-		var okState=active.state==='all'||e.getAttribute('data-state')===active.state;
-		var okKind=active.kind==='all'||e.getAttribute('data-kind')===active.kind;
-		e.hidden=!(okState&&okKind);});}
-		[].forEach.call(document.querySelectorAll('.filters button'),function(b){
-		b.addEventListener('click',function(){
-		var g=b.getAttribute('data-group');active[g]=b.getAttribute('data-value');
-		[].forEach.call(document.querySelectorAll('.filters button[data-group="'+g+'"]'),function(o){
-		var on=o===b;o.classList.toggle('on',on);o.setAttribute('aria-pressed',on?'true':'false');});
-		apply();});});
-		[].forEach.call(document.querySelectorAll('.difview'),function(view){
-		var bar=document.createElement('div');bar.className='modes';var buttons=[];
-		function show(v){view.setAttribute('data-view',v);buttons.forEach(function(x){
-		var on=x.view===v;x.el.classList.toggle('on',on);x.el.setAttribute('aria-pressed',on?'true':'false');});}
-		[['side','Side by side'],['unified','Unified']].forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
-		el.addEventListener('click',function(){show(m[0]);});buttons.push({view:m[0],el:el});bar.appendChild(el);});
-		view.parentNode.insertBefore(bar,view);show(view.getAttribute('data-view'));});
-		[].forEach.call(document.querySelectorAll('.imgs'),function(box){
-		var has=(box.getAttribute('data-has')||'').split(' ');
-		var modes=[['side','Side by side']];
-		if(has.indexOf('diff')>=0)modes.push(['diff','Diff']);
-		if(has.indexOf('zoom')>=0)modes.push(['zoom','Zoom']);
-		if(box.getAttribute('data-both')==='1'){modes.push(['swipe','Swipe']);modes.push(['onion','Onion skin']);}
-		if(modes.length<2)return;
-		var bar=document.createElement('div');bar.className='modes';
+		[].forEach.call(document.querySelectorAll('.imgbox'),function(box){
+		var swipe=box.querySelector('.m-swipe'),onion=box.querySelector('.m-onion');
+		var received=box.querySelector('figure[data-role=received]');
+		var bar=box.querySelector('.modes');
+		if(!swipe||!onion||!received||!bar)return;
 		var slider=document.createElement('input');slider.type='range';slider.min='0';slider.max='100';slider.value='50';slider.hidden=true;
 		slider.setAttribute('aria-label','Position');
-		var received=box.querySelector('figure[data-role=received]');
-		var buttons=[];
-		function show(mode){
-		box.setAttribute('data-mode',mode);
-		buttons.forEach(function(x){var on=x.mode===mode;x.el.classList.toggle('on',on);x.el.setAttribute('aria-pressed',on?'true':'false');});
-		slider.hidden=!(mode==='swipe'||mode==='onion');
-		if(received){received.style.clipPath='';received.style.opacity='';}
-		move();}
-		function move(){
-		var m=box.getAttribute('data-mode');if(!received)return;
-		if(m==='swipe')received.style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';
-		if(m==='onion')received.style.opacity=String(slider.value/100);}
-		slider.addEventListener('input',move);
-		modes.forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
-		el.addEventListener('click',function(){show(m[0]);});buttons.push({mode:m[0],el:el});bar.appendChild(el);});
-		bar.appendChild(slider);box.parentNode.insertBefore(bar,box.nextSibling);
-		show(box.getAttribute('data-mode'));});
+		function sync(){
+		var swiping=swipe.checked,fading=onion.checked;
+		slider.hidden=!(swiping||fading);
+		received.style.clipPath=swiping?'inset(0 '+(100-slider.value)+'% 0 0)':'';
+		received.style.opacity=fading?String(slider.value/100):'';}
+		[].forEach.call(box.querySelectorAll('input[type=radio]'),function(r){r.addEventListener('change',sync);});
+		slider.addEventListener('input',sync);
+		bar.appendChild(slider);sync();});
 		})();
 		""";
 }

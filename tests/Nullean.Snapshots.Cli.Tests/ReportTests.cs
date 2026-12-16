@@ -256,7 +256,7 @@ public partial class ReportTests : IDisposable
 		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		var page = Page();
-		page.Should().Contain("data-has=\"diff received verified zoom\"").And.Contain("data-mode=\"zoom\"");
+		page.Should().Contain("data-has=\"diff received verified zoom\"").And.MatchRegex("class=\"vw m-zoom\" name=\"m\\d+\" id=\"m\\d+-zoom\" checked");
 		Embedded(page).Should().HaveCount(4);
 	}
 
@@ -418,7 +418,7 @@ public partial class ReportTests : IDisposable
 		await Cli().ReportAsync("report.html", images: true, redact: null);
 
 		var page = Page();
-		page.Should().Contain("<div class=\"difview\" data-view=\"side\">").And.Contain("<table class=\"diff sbs\">");
+		page.Should().Contain("<div class=\"difview\">").And.Contain("class=\"vw vs\"").And.Contain("Side by side").And.Contain("<table class=\"diff sbs\">");
 		page.Should().Contain("<td class=\"del\">two</td><td class=\"add\">2</td>").And.Contain("<td class=\"empty\"></td><td class=\"add\">");
 		page.Should().Contain("<td class=\"ctx\">one</td><td class=\"ctx\">one</td>");
 	}
