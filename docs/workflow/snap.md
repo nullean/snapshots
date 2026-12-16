@@ -9,7 +9,7 @@
 | `snap` or `snap review` | each pending snapshot with its diff; accept, reject, skip or quit | 1 while any are left |
 | `snap status [--json]` | lists pending snapshots | 1 when there are any |
 | `snap diff <key>` | the line diff of one snapshot | 0 |
-| `snap report --html <file> [--no-images] [--redact <regex>…]` | a [self-contained HTML page](#a-page-of-the-changes) of what changed; nothing is written when nothing did | 0 |
+| `snap report [--html <file>] [--pr-artifact] [--no-images] [--redact <regex>…]` | a [self-contained HTML page](#a-page-of-the-changes) of what changed, written and/or [published to the pull request](ci.md#showing-the-changes-on-the-pull-request); nothing is written when nothing differs | 0 |
 | `snap accept <key…> \| --all [--include-stale]` | writes them as verified, deletes the received files; an [inline snapshot](../formats/inline.md) is written into its test's source; `--all` leaves [stale](#stale-received-files) ones | 0, or 1 when an inline one cannot be or a stale one was left |
 | `snap reject <key…> \| --all` | deletes the received files | 0 |
 | `snap orphans [--json] [--delete]` | verified files the last test run did not use | 1 when there are any |

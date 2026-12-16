@@ -26,7 +26,8 @@ internal sealed class SnapCli(
 	string root,
 	TextWriter output,
 	TextWriter error,
-	IReadOnlyDictionary<string, string?>? environment = null
+	IReadOnlyDictionary<string, string?>? environment = null,
+	HttpMessageHandler? httpHandler = null
 )
 {
 	private static readonly string[] AllowedHiddenFolders = [".snapshots", ".artifacts"];
@@ -59,16 +60,40 @@ internal sealed class SnapCli(
 		});
 
 	/// <summary>
-	/// Writes a self-contained HTML page of what changed: the diff of each pending text snapshot and the pictures of each image
-	/// snapshot. Writes nothing when no snapshot differs. Stale received files are left out: they are output of an earlier run.
-	/// Credentials are masked first and pictures are re-encoded (see <see cref="ChangeReportBuilder"/>); the exit code is
-	/// <see cref="ExitCode.Ok"/> whether or not there is a report, since pending snapshots are what <c>snap status</c> reports.
+	/// Writes a self-contained HTML page of what changed (<paramref name="html"/>) and, with <paramref name="prArtifact"/>, publishes it to
+	/// the pull request the job runs for. The page has the diff of each pending text snapshot and the pictures of each image snapshot;
+	/// nothing is written or published when no snapshot differs. Stale received files are left out: they are output of an earlier run.
+	/// Credentials are masked first and pictures are re-encoded (see <see cref="ChangeReportBuilder"/>). The exit code is
+	/// <see cref="ExitCode.Ok"/> whether or not there is a report, and a publish that GitHub refuses is a warning, never a failure: pending
+	/// snapshots are what <c>snap status</c> reports, and a report is an extra.
 	/// </summary>
-	public int Report(string? html, bool images, IReadOnlyList<string>? redact)
+	public async Task<int> ReportAsync(
+		string? html,
+		bool images,
+		IReadOnlyList<string>? redact,
+		bool prArtifact = false,
+		string prArtifactName = "snapshots",
+		bool dryRun = false,
+		CancellationToken cancel = default
+	)
 	{
-		if (string.IsNullOrWhiteSpace(html))
+		if (string.IsNullOrWhiteSpace(html) && !prArtifact)
 		{
-			error.WriteLine("Pass --html <file>: where to write the report.");
+			error.WriteLine("Pass --html <file> to write the report, --pr-artifact to publish it to the pull request, or both.");
+			return ExitCode.Usage;
+		}
+
+		if (dryRun && !prArtifact)
+		{
+			error.WriteLine("--dry-run goes with --pr-artifact: it says what would be published without publishing.");
+			return ExitCode.Usage;
+		}
+
+		if (prArtifact && !PullRequestArtifact.IsValidName(prArtifactName))
+		{
+			error.WriteLine(
+				$"Error: '{prArtifactName}' is not a valid artifact name: it starts and ends with a letter or number and holds only letters, numbers, spaces, periods, hyphens and underscores."
+			);
 			return ExitCode.Usage;
 		}
 
@@ -84,7 +109,8 @@ internal sealed class SnapCli(
 			return ExitCode.Usage;
 		}
 
-		return Run(context =>
+		string? page = null;
+		var code = Run(context =>
 		{
 			var current = context.Pending.Where(p => !p.Stale).ToList();
 			var stale = context.Pending.Count - current.Count;
@@ -115,10 +141,18 @@ internal sealed class SnapCli(
 					output.WriteLine("::add-mask::" + Reporting.GitHubActionsReport.Escape(value));
 			}
 
+			page = HtmlReport.Render(report);
+			var summary = $"{report.Entries.Count + report.OmittedKeys.Count} changed snapshot(s){(mask.Count > 0 ? $", {mask.Count} value(s) masked" : "")}";
+			if (string.IsNullOrWhiteSpace(html))
+			{
+				output.WriteLine($"Report built: {summary}.");
+				return ExitCode.Ok;
+			}
+
 			var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, html));
 			try
 			{
-				AtomicFile.Write(fileSystem, path, HtmlReport.Render(report));
+				AtomicFile.Write(fileSystem, path, page);
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 			{
@@ -126,11 +160,55 @@ internal sealed class SnapCli(
 				return ExitCode.Io;
 			}
 
-			output.WriteLine(
-				$"Wrote {html}: {report.Entries.Count + report.OmittedKeys.Count} changed snapshot(s){(mask.Count > 0 ? $", {mask.Count} value(s) masked" : "")}."
-			);
+			output.WriteLine($"Wrote {html}: {summary}.");
 			return ExitCode.Ok;
 		});
+
+		if (code != ExitCode.Ok || page is null || !prArtifact)
+			return code;
+		await PublishAsync(page, prArtifactName, env, dryRun, cancel).ConfigureAwait(false);
+		return ExitCode.Ok;
+	}
+
+	/// <summary>Publishes the page, or says why it did not: every outcome but a refusal to even try is a line, never a failure.</summary>
+	private async Task PublishAsync(string page, string name, IReadOnlyDictionary<string, string?> env, bool dryRun, CancellationToken cancel)
+	{
+		var target = PullRequestArtifact.Resolve(fileSystem, env, out var reason);
+		if (target is null)
+		{
+			Warn($"No pull request artifact was published: {reason}.", env);
+			return;
+		}
+
+		if (dryRun)
+		{
+			output.WriteLine(
+				$"Dry run: would publish '{name}' ({Encoding.UTF8.GetByteCount(page):N0} bytes) to {target.Repository}#{target.Number} at {target.HeadSha[..12]}."
+			);
+			return;
+		}
+
+		if (!env.TryGetValue("GITHUB_TOKEN", out var token) || string.IsNullOrWhiteSpace(token))
+		{
+			Warn("No pull request artifact was published: GITHUB_TOKEN is not set. Pass it to the step with 'env: GITHUB_TOKEN: ${{ github.token }}'.", env);
+			return;
+		}
+
+		// No redirects: a redirect is the one way the token could be sent somewhere GITHUB_API_URL did not name.
+		using var http = new HttpClient(httpHandler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+		var result = await PullRequestArtifact.PublishAsync(http, target, name, page, token, cancel).ConfigureAwait(false);
+		if (result.Published)
+			output.WriteLine(result.Message);
+		else
+			Warn($"No pull request artifact was published: {result.Message}.", env);
+	}
+
+	private void Warn(string message, IReadOnlyDictionary<string, string?> env)
+	{
+		if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")
+			output.WriteLine($"::warning title=snap report::{Reporting.GitHubActionsReport.Escape(message)}");
+		else
+			error.WriteLine("Warning: " + message);
 	}
 
 	private static string ToolVersion() =>
