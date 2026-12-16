@@ -256,7 +256,15 @@ public partial class ReportTests : IDisposable
 		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
 
 		var page = Page();
-		page.Should().Contain("data-has=\"diff received verified zoom\"").And.MatchRegex("class=\"vw m-zoom\" name=\"m\\d+\" id=\"m\\d+-zoom\" checked");
+		page
+			.Should()
+			.Contain("class=\"l-diff\"")
+			.And
+			.Contain("class=\"l-zoom\"")
+			.And
+			.Contain("class=\"l-onion\"")
+			.And
+			.MatchRegex("class=\"vw m-zoom\" name=\"m\\d+\" id=\"m\\d+-zoom\" checked");
 		Embedded(page).Should().HaveCount(4);
 	}
 
