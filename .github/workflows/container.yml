@@ -1,0 +1,50 @@
+name: container
+
+# Pushes the container image of an existing release again: the packages attached to the release hold the binaries. For when the push in a
+# release run failed (a registry outage, a rate limit) and a rerun of that run would use the workflow as it was at the tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag, 0.28.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish the container image of ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # No 'release' environment: it only lets tags deploy, and this runs from main (the tag predates this workflow). Running it takes write access.
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io with the workflow's token
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the linux packages of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::'$TAG' is not a release tag"; exit 1; }
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'Nullean.Snapshots.Cli.linux-*.nupkg' --dir "$RUNNER_TEMP/feed"
+          build/container-context.sh "$RUNNER_TEMP/feed" "$RUNNER_TEMP/context"
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Build and push
+        env:
+          TAG: ${{ inputs.tag }}
+        run: build/container-push.sh "$RUNNER_TEMP/context" "$TAG" "$GITHUB_REPOSITORY"

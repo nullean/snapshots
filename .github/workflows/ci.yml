@@ -335,8 +335,8 @@ jobs:
           docker run --rm snap-container:test --version
           docker image inspect snap-container:test --format 'image size: {{.Size}} bytes'
 
-  # A release pushes the image to ghcr.io/nullean/snap as 0.27.0, 0.27, 0 and latest. One image for both architectures: the Dockerfile
-  # only copies the binary of the architecture it is built for, so nothing is emulated.
+  # A release pushes the image to ghcr.io/nullean/snap as 0.27.0, 0.27, 0 and latest: a manifest of the two architectures' images, which are also
+  # left as 0.27.0-amd64 and 0.27.0-arm64. The Dockerfile only copies the binary of the architecture it is built for, so nothing is emulated.
   container-publish:
     if: github.event_name == 'release'
     needs: [main-green, aot-pack, zizmor]
@@ -369,23 +369,9 @@ jobs:
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
       - name: Build and push
-        working-directory: ${{ runner.temp }}/context
         env:
           VERSION: ${{ github.event.release.tag_name }}
-        run: |
-          image=ghcr.io/nullean/snap
-          tags=(--tag "$image:$VERSION")
-          # 0.27.0 also moves 0.27, 0 and latest; a pre-release (0.28.0-beta.1) is only itself.
-          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
-            tags+=(--tag "$image:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" --tag "$image:${BASH_REMATCH[1]}" --tag "$image:latest")
-          fi
-          docker buildx create --name snap --driver docker-container --use
-          docker buildx build --builder snap --platform linux/amd64,linux/arm64 "${tags[@]}" \
-            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
-            --label org.opencontainers.image.version="$VERSION" \
-            --label org.opencontainers.image.description="snap, the Nullean.Snapshots CLI, as a native binary on distroless" \
-            --label org.opencontainers.image.licenses=MIT \
-            --push .
+        run: build/container-push.sh "$RUNNER_TEMP/context" "$VERSION" "$GITHUB_REPOSITORY"
 
   # Publishing to nuget.org: publishing the release-drafter draft releases, and the packages go out only once main-green has
   # seen main's run on the released commit pass. Pushing a tag on its own publishes nothing. A failed run can be re-run:
