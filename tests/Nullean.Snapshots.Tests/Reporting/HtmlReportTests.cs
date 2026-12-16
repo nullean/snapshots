@@ -130,6 +130,22 @@ public partial class HtmlReportTests
 	}
 
 	[Test]
+	public void WhatChangedInsideALineIsMarkedInBothViews()
+	{
+		var entry = Text("A/B/C", "+Hi, Kibana!") with { Hunks = [["@@ line 1 @@", "-Hello, Kibana!", "+Hi, Kibana!", "-gone entirely", " same"]] };
+
+		var html = HtmlReport.Render(Report(entry));
+
+		html
+			.Should()
+			.Contain("<span class=\"l del\">-<mark>Hello</mark>, Kibana!</span>")
+			.And
+			.Contain("<span class=\"l add\">+<mark>Hi</mark>, Kibana!</span>");
+		html.Should().Contain("<td class=\"del\"><mark>Hello</mark>, Kibana!</td><td class=\"add\"><mark>Hi</mark>, Kibana!</td>");
+		html.Should().Contain("<span class=\"l del\">-gone entirely</span>", "a line nothing replaced is not an edit");
+	}
+
+	[Test]
 	public void ThePageLoadsNothingFromTheNetwork()
 	{
 		var html = HtmlReport.Render(Report(Text("A/B/C", "+x"), Text("A/B/D", "+y", isNew: true)));

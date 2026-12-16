@@ -155,8 +155,7 @@ internal static class HtmlReport
 		html.Append("<div class=\"difview\" data-view=\"side\">\n<pre class=\"diff unified\"><code>");
 		foreach (var hunk in hunks)
 		{
-			foreach (var line in hunk)
-				html.Append("<span class=\"l ").Append(LineKind(line)).Append("\">").Append(Encode(line)).Append("</span>");
+			Unified(html, hunk);
 		}
 
 		if (hiddenLines > 0)
@@ -271,7 +270,15 @@ internal static class HtmlReport
 			void Flush()
 			{
 				for (var i = 0; i < Math.Max(removed.Count, added.Count); i++)
-					Row(html, i < removed.Count ? removed[i] : null, "del", i < added.Count ? added[i] : null, "add");
+				{
+					if (i < removed.Count && i < added.Count)
+					{
+						var (left, right) = WordDiff.Mark(removed[i], added[i]);
+						Row(html, left, "del", right, "add", encoded: true);
+					}
+					else
+						Row(html, i < removed.Count ? removed[i] : null, "del", i < added.Count ? added[i] : null, "add");
+				}
 
 				removed.Clear();
 				added.Clear();
@@ -305,11 +312,61 @@ internal static class HtmlReport
 		html.Append("</tbody></table>\n");
 	}
 
-	private static void Row(StringBuilder html, string? left, string leftKind, string? right, string rightKind)
+	/// <summary>A hunk as lines; the removed run before an added run is paired line by line so each pair shows what changed inside it.</summary>
+	private static void Unified(StringBuilder html, IReadOnlyList<string> hunk)
+	{
+		var removed = new List<string>();
+		var added = new List<string>();
+
+		void Line(string kind, string prefix, string markup) =>
+			html.Append("<span class=\"l ").Append(kind).Append("\">").Append(prefix).Append(markup).Append("</span>");
+
+		void Flush()
+		{
+			var paired = Math.Min(removed.Count, added.Count);
+			var marked = new (string Removed, string Added)[paired];
+			for (var i = 0; i < paired; i++)
+				marked[i] = WordDiff.Mark(removed[i], added[i]);
+			for (var i = 0; i < removed.Count; i++)
+				Line("del", "-", i < paired ? marked[i].Removed : Encode(removed[i]));
+			for (var i = 0; i < added.Count; i++)
+				Line("add", "+", i < paired ? marked[i].Added : Encode(added[i]));
+			removed.Clear();
+			added.Clear();
+		}
+
+		foreach (var line in hunk)
+		{
+			switch (LineKind(line))
+			{
+				case "del":
+					if (added.Count > 0)
+						Flush();
+					removed.Add(line[1..]);
+					break;
+				case "add":
+					added.Add(line[1..]);
+					break;
+				default:
+					Flush();
+					Line(LineKind(line), string.Empty, Encode(line));
+					break;
+			}
+		}
+
+		Flush();
+	}
+
+	private static void Row(StringBuilder html, string? left, string leftKind, string? right, string rightKind, bool encoded = false)
 	{
 		html.Append("<tr>");
 		foreach (var (text, kind) in new[] { (left, leftKind), (right, rightKind) })
-			html.Append("<td class=\"").Append(text is null ? "empty" : kind).Append("\">").Append(text is null ? string.Empty : Encode(text)).Append("</td>");
+			html
+				.Append("<td class=\"")
+				.Append(text is null ? "empty" : kind)
+				.Append("\">")
+				.Append(text is null ? string.Empty : encoded ? text : Encode(text))
+				.Append("</td>");
 		html.Append("</tr>\n");
 	}
 
@@ -470,6 +527,11 @@ internal static class HtmlReport
 		.sbs td{width:50%;padding:0 6px;vertical-align:top;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line)}
 		.sbs td.del{background:var(--del);color:var(--delfg)}
 		.sbs td.add{background:var(--add);color:var(--addfg)}
+		.diff mark{color:inherit;border-radius:2px;padding:0 1px}
+		.l.del mark,.sbs td.del mark{background:rgba(255,161,152,.32)}
+		.l.add mark,.sbs td.add mark{background:rgba(198,221,122,.32)}
+		:root[data-theme=light] .l.del mark,:root[data-theme=light] .sbs td.del mark{background:rgba(255,129,130,.4)}
+		:root[data-theme=light] .l.add mark,:root[data-theme=light] .sbs td.add mark{background:rgba(74,194,107,.4)}
 		.sbs td.empty{background:var(--bg)}
 		.sbs td.hunk{color:var(--muted)}
 		.details{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:50vh;background:var(--bg)}
