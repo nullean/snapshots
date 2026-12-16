@@ -286,6 +286,37 @@ public class PublishDataTests : IDisposable
 		page.Should().Contain("is not a PNG this tool can read");
 	}
 
+	private static string WithSteps(string data, string state, string title) =>
+		data.Replace(
+			"\"images\":[]",
+			$"\"images\":[],\"steps\":[{{\"title\":\"{title}\",\"state\":\"{state}\",\"failed\":true,\"hiddenLines\":0,\"hunks\":[[\"-a\",\"+b\"]],\"differences\":[\"$.x\"]}}]",
+			StringComparison.Ordinal
+		);
+
+	[Test]
+	public async Task TheStepsOfAnEntryAreRenderedByTheTrustedJobAndMaskedAgain()
+	{
+		var token = "ghp_" + new string('c', 36);
+		var data = WithSteps(await ForkWritesData(), "changed", $"nav {token}");
+
+		await Trusted(data);
+
+		using var body = JsonDocument.Parse(_http.Requests.Last(r => r.Method == "PUT").Body!);
+		var page = body.RootElement.GetProperty("body").GetString()!;
+		page.Should().Contain("fails here").And.Contain("class=\"steps\"").And.NotContain(token);
+	}
+
+	[Test]
+	public async Task AStepWithAStateThatIsNotKnownRefusesTheFile()
+	{
+		var data = WithSteps(await ForkWritesData(), "<script>", "nav");
+
+		await Trusted(data);
+
+		_http.Requests.Should().NotContain(r => r.Method == "PUT");
+		Warnings.Should().Contain("a step has a state that is not");
+	}
+
 	[Test]
 	public async Task APictureWithAnUnknownRoleRefusesTheFile()
 	{

@@ -19,6 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The animated mark of the docs site, shown in the header of snap report's page. -->
+    <EmbeddedResource Include="../../docs/images/brand/lockup-animated.svg" LogicalName="Reporting.lockup.svg" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Nullean.Snapshots.Json" />
     <!-- JsonTree, for JSON response bodies: the HTTP format must not need AwesomeAssertions or .Json. -->
     <InternalsVisibleTo Include="Nullean.Snapshots.Http" />

@@ -44,7 +44,7 @@ internal sealed class DataPublisher(
 		if (fileSystem.FileInfo.New(path).Length > ReportData.MaxBytes)
 			return Refuse(delivery, $"'{file}' is larger than {ReportData.MaxBytes / (1024 * 1024)} MiB");
 
-		var provenance = new ReportProvenance(run.HeadSha, run.RunUrl, ReportDelivery.ToolVersion());
+		var provenance = new ReportProvenance(run.HeadSha, run.RunUrl, ReportDelivery.ToolVersion(), run.BlobUrl);
 		var report = ReportData.Read(fileSystem.File.ReadAllText(path, SnapshotText.Encoding), mask, provenance, out var claim, out var problem);
 		if (report is null)
 			return Refuse(delivery, $"'{file}' was refused: {problem}");

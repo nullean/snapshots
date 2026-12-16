@@ -67,6 +67,7 @@ public partial class HtmlReportTests
 		page = StyleElement().Replace(page, "<style>(the page's style)</style>");
 		page = ScriptElement().Replace(page, "<script>(the page's script)</script>");
 		page = HashInPolicy().Replace(page, "sha256-(hash)");
+		page = LogoSource().Replace(page, "src=\"(the logo)\"");
 		page.Should().MatchSnapshot();
 	}
 
@@ -113,6 +114,19 @@ public partial class HtmlReportTests
 		var style = StyleElement().Match(html).Groups[1].Value;
 		var script = ScriptElement().Match(html).Groups[1].Value;
 		policy.Should().Contain($"style-src 'sha256-{Sha256(style)}'").And.Contain($"script-src 'sha256-{Sha256(script)}'");
+	}
+
+	[Test]
+	public void AFileIsLinkedOnlyUnderAnHttpsBranchAddress()
+	{
+		var entry = Text("A/B/C", "+x");
+
+		string Page(string? blob) => HtmlReport.Render(Report(entry) with { Provenance = Provenance with { BlobUrl = blob } });
+
+		Page("https://github.com/acme/shop/blob/main").Should().Contain("href=\"https://github.com/acme/shop/blob/main/tests/A/.snapshots/X.verified.txt\"");
+		Page("http://github.com/acme/shop/blob/main").Should().NotContain(".snapshots/X.verified.txt\"");
+		Page("javascript:alert(1)//").Should().NotContain("javascript:");
+		Page(null).Should().NotContain("/blob/");
 	}
 
 	[Test]
@@ -180,7 +194,7 @@ public partial class HtmlReportTests
 
 	private static int ScriptTags(string html) => ScriptStart().Count(html);
 
-	private static int ImageTags(string html) => ImageStart().Count(html);
+	private static int ImageTags(string html) => ImageStart().Count(html) - LogoSource().Count(html);
 
 	[GeneratedRegex("<style>(.*?)</style>", RegexOptions.Singleline)]
 	private static partial Regex StyleElement();
@@ -194,7 +208,7 @@ public partial class HtmlReportTests
 	[GeneratedRegex("http-equiv=\"Content-Security-Policy\" content=\"([^\"]*)\"")]
 	private static partial Regex PolicyAttribute();
 
-	[GeneratedRegex("\\bsrc=\"(?!data:image/png;base64,)")]
+	[GeneratedRegex("\\bsrc=\"(?!data:image/(?:png|svg\\+xml);base64,)")]
 	private static partial Regex NotDataSource();
 
 	[GeneratedRegex("href=\"([^\"]*)\"")]
@@ -202,6 +216,9 @@ public partial class HtmlReportTests
 
 	[GeneratedRegex("<script", RegexOptions.IgnoreCase)]
 	private static partial Regex ScriptStart();
+
+	[GeneratedRegex("src=\"data:image/svg\\+xml;base64,[A-Za-z0-9+/=]+\"")]
+	private static partial Regex LogoSource();
 
 	[GeneratedRegex("<img", RegexOptions.IgnoreCase)]
 	private static partial Regex ImageStart();

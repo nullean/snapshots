@@ -19,7 +19,7 @@ internal static class HtmlReport
 		Header(body, report);
 		var open = report.Entries.Count <= 10 ? report.Entries.Count : 3;
 		for (var i = 0; i < report.Entries.Count; i++)
-			Entry(body, report.Entries[i], i < open);
+			Entry(body, report.Entries[i], i < open, report.Provenance.BlobUrl);
 		Omitted(body, report);
 		Footer(body, report);
 
@@ -35,12 +35,24 @@ internal static class HtmlReport
 		return page.ToString();
 	}
 
+	/// <summary>The animated mark of the docs site, as an image: an inline <c>&lt;svg&gt;</c> with its own style would need the page's policy to allow it.</summary>
+	private static string Logo()
+	{
+		using var stream = typeof(HtmlReport).Assembly.GetManifestResourceStream("Reporting.lockup.svg");
+		if (stream is null)
+			return string.Empty;
+		using var memory = new MemoryStream();
+		stream.CopyTo(memory);
+		return "<img class=\"logo\" alt=\"snapshots\" width=\"184\" height=\"64\" src=\"data:image/svg+xml;base64," + Convert.ToBase64String(memory.ToArray()) +
+			"\">\n";
+	}
+
 	private static void Header(StringBuilder html, ChangeReport report)
 	{
 		var added = report.Entries.Count(e => e.IsNew);
 		var changed = report.Entries.Count - added;
 		var total = report.Entries.Count + report.OmittedKeys.Count;
-		html.Append("<header>\n<h1>Snapshot changes</h1>\n<p class=\"summary\">");
+		html.Append("<header>\n").Append(Logo()).Append("<h1>Snapshot changes</h1>\n<p class=\"summary\">");
 		html.Append(total.ToString(CultureInfo.InvariantCulture)).Append(total == 1 ? " snapshot differs" : " snapshots differ");
 		html.Append(": ").Append(changed.ToString(CultureInfo.InvariantCulture)).Append(" changed, ");
 		html.Append(added.ToString(CultureInfo.InvariantCulture)).Append(" new");
@@ -82,7 +94,7 @@ internal static class HtmlReport
 			.Append(Encode(label))
 			.Append("</button>\n");
 
-	private static void Entry(StringBuilder html, ChangeEntry entry, bool open)
+	private static void Entry(StringBuilder html, ChangeEntry entry, bool open, string? blobUrl)
 	{
 		var state = entry.IsNew ? "new" : "changed";
 		html.Append("<details class=\"entry\" data-state=\"").Append(state).Append("\" data-kind=\"").Append(entry.Kind).Append('"');
@@ -93,9 +105,11 @@ internal static class HtmlReport
 		html.Append("<span class=\"key\">").Append(Encode(entry.Key)).Append("</span></summary>\n<div class=\"body\">\n");
 
 		html.Append("<p class=\"paths\">");
+		if (entry.SourcePath is { } source)
+			html.Append("<span>file ").Append(PathLink(source, blobUrl)).Append("</span> ");
 		html.Append(
 			entry.VerifiedPath is { } verified
-				? $"<span>{Encode(entry.BeforeLabel)} <code>{Encode(verified)}</code></span>"
+				? $"<span>{Encode(entry.BeforeLabel)} {PathLink(verified, blobUrl)}</span>"
 				: $"<span>no {Encode(entry.BeforeLabel)} file yet</span>"
 		);
 		html.Append(" <span>").Append(Encode(entry.AfterLabel)).Append(" <code>").Append(Encode(entry.ReceivedPath)).Append("</code></span></p>\n");
@@ -111,12 +125,19 @@ internal static class HtmlReport
 			html.Append("<p class=\"verdict").Append(breaking ? " breaking" : string.Empty).Append("\">").Append(Encode(entry.Summary)).Append("</p>\n");
 		}
 
+		if (entry.Steps is { Count: > 0 })
+			Steps(html, entry.Steps);
 		if (entry.Differences is { Count: > 0 })
 			Differences(html, entry.Differences);
 		if (entry.Images.Count > 0)
 			Images(html, entry);
 		if (entry.Hunks.Count > 0)
-			Diff(html, entry);
+			Diff(html, entry.Hunks, entry.HiddenLines);
+		foreach (var section in entry.Sections ?? [])
+		{
+			html.Append("<h3 class=\"section\">").Append(Encode(section.Title)).Append("</h3>\n<pre class=\"details\"><code>");
+			html.Append(Encode(string.Join('\n', section.Lines))).Append("</code></pre>\n");
+		}
 
 		if (entry.Command is not { Length: 0 })
 			html
@@ -128,24 +149,103 @@ internal static class HtmlReport
 		html.Append("</div>\n</details>\n");
 	}
 
-	private static void Diff(StringBuilder html, ChangeEntry entry)
+	private static void Diff(StringBuilder html, IReadOnlyList<IReadOnlyList<string>> hunks, int hiddenLines)
 	{
-		// Both views are in the page once each; the script adds the buttons, and without it the unified one is what shows.
-		html.Append("<div class=\"difview\" data-view=\"unified\">\n<pre class=\"diff unified\"><code>");
-		foreach (var hunk in entry.Hunks)
+		// Both views are in the page once each; side by side is the default and the script adds the switch.
+		html.Append("<div class=\"difview\" data-view=\"side\">\n<pre class=\"diff unified\"><code>");
+		foreach (var hunk in hunks)
 		{
 			foreach (var line in hunk)
 				html.Append("<span class=\"l ").Append(LineKind(line)).Append("\">").Append(Encode(line)).Append("</span>");
 		}
 
-		if (entry.HiddenLines > 0)
+		if (hiddenLines > 0)
 			html
 				.Append("<span class=\"l hunk\">")
-				.Append(entry.HiddenLines.ToString(CultureInfo.InvariantCulture))
+				.Append(hiddenLines.ToString(CultureInfo.InvariantCulture))
 				.Append(" more diff lines are not shown. Run snap diff locally.</span>");
 		html.Append("</code></pre>\n");
-		SideBySide(html, entry.Hunks);
+		SideBySide(html, hunks);
 		html.Append("</div>\n");
+	}
+
+	/// <summary>
+	/// A repo-relative path as code, linked to the file on GitHub when the page knows where the repository is. Only a plain relative path is
+	/// linked: no <c>..</c>, no drive or scheme, no backslash.
+	/// </summary>
+	private static string PathLink(string path, string? blobUrl, bool link = true)
+	{
+		var code = $"<code>{Encode(path)}</code>";
+		// An inline snapshot is named file:line; the line is an anchor.
+		var colon = path.LastIndexOf(':');
+		var anchor = colon > 0 && int.TryParse(path.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var line)
+			? "#L" + line.ToString(CultureInfo.InvariantCulture)
+			: string.Empty;
+		var file = anchor.Length > 0 ? path[..colon] : path;
+		if (!link || blobUrl is null || !blobUrl.StartsWith("https://", StringComparison.Ordinal) || !IsPlainRelative(file))
+			return code;
+		var url = blobUrl.TrimEnd('/') + "/" + string.Join('/', file.Split('/').Select(Uri.EscapeDataString)) + anchor;
+		return $"<a href=\"{Encode(url)}\" rel=\"noopener noreferrer\" target=\"_blank\">{code}</a>";
+	}
+
+	private static bool IsPlainRelative(string path) =>
+		path.Length > 0 && path[0] != '/' && !path.Contains("..", StringComparison.Ordinal) && !path.Contains('\\') && !path.Contains(':') &&
+			!path.Any(char.IsControl);
+
+	/// <summary>
+	/// The steps of a journey or <c>.http</c> file as a vertical line: unchanged ones are one line each, a changed one opens to what differs,
+	/// and the step where the comparison failed says so.
+	/// </summary>
+	private static void Steps(StringBuilder html, IReadOnlyList<ChangeStep> steps)
+	{
+		var failed = steps.Count(x => x.Failed);
+		var changed = steps.Count(x => x.State != "same");
+		html
+			.Append("<h3 class=\"section\">Steps <span class=\"count\">")
+			.Append(steps.Count.ToString(CultureInfo.InvariantCulture))
+			.Append(" steps, ")
+			.Append(changed.ToString(CultureInfo.InvariantCulture))
+			.Append(" differ")
+			.Append(
+				failed > 0
+					? ", fails at " + string.Join(
+						", ",
+						steps.Select((x, i) => (x, i)).Where(t => t.x.Failed).Select(t => "#" + (t.i + 1).ToString(CultureInfo.InvariantCulture))
+					)
+					: string.Empty
+			)
+			.Append("</span></h3>\n<ol class=\"steps\">\n");
+		for (var i = 0; i < steps.Count; i++)
+		{
+			var step = steps[i];
+			html
+				.Append("<li class=\"step ")
+				.Append(step.State)
+				.Append(step.Failed ? " failed" : string.Empty)
+				.Append("\"><span class=\"dot\">")
+				.Append(step.Failed ? "!" : (i + 1).ToString(CultureInfo.InvariantCulture))
+				.Append("</span><div class=\"st\"><div class=\"head\"><span class=\"t\">")
+				.Append(Encode(step.Title))
+				.Append("</span> <span class=\"tag\">")
+				.Append(
+					(step.Failed ? "fails here" : string.Empty) + (step.Failed && step.State is "added" or "removed" ? ", " : string.Empty) +
+						(step.State switch
+						{
+							"same" => "unchanged",
+							"added" => "only in the target",
+							"removed" => "only in the baseline",
+							_ => step.Failed ? string.Empty : "differs",
+						})
+				)
+				.Append("</span></div>\n");
+			if (step.Differences.Count > 0)
+				Differences(html, step.Differences);
+			if (step.Hunks.Count > 0)
+				Diff(html, step.Hunks, step.HiddenLines);
+			html.Append("</div></li>\n");
+		}
+
+		html.Append("</ol>\n");
 	}
 
 	private static string LineKind(string line) => line switch
@@ -330,7 +430,7 @@ internal static class HtmlReport
 		body{margin:0;padding:0 16px 48px;background:var(--bg);color:var(--fg);font:14px/1.6 "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
 		body{background-image:radial-gradient(at 10% 0,rgba(159,201,234,.13) 0,transparent 50%),radial-gradient(at 92% 0,rgba(198,221,122,.09) 0,transparent 46%);background-repeat:no-repeat;background-attachment:fixed}
 		header,main,footer{max-width:1100px;margin:0 auto}
-		h1{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:26px;letter-spacing:-.02em;margin:28px 0 4px}h1::before{content:"snap";color:var(--accent);font-size:12px;letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:6px}h2{font-size:16px}
+		h1{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:26px;letter-spacing:-.02em;margin:28px 0 4px}.logo{display:block;margin-top:24px}h2{font-size:16px}
 		.summary{margin:0;font-size:15px}.hint{margin:4px 0 12px;color:var(--muted)}
 		code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 		.filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
@@ -353,6 +453,19 @@ internal static class HtmlReport
 		.tree th,.tree td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
 		.tree td:last-child{white-space:pre-wrap;word-break:break-word}
 		.difview[data-view=unified] .sbs,.difview[data-view=side] .unified{display:none}
+		.section{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 4px;font-weight:500}
+		.section .count{text-transform:none;letter-spacing:0;color:var(--muted);margin-left:8px}
+		.paths a{color:var(--accent);text-decoration:none}.paths a:hover{text-decoration:underline}
+		.steps{list-style:none;margin:8px 0;padding:0;border-left:2px solid var(--line);margin-left:12px}
+		.step{position:relative;padding:4px 0 4px 22px}
+		.step .dot{position:absolute;left:-13px;top:5px;width:24px;height:24px;border-radius:50%;background:var(--panel);border:2px solid var(--line);display:grid;place-items:center;font-size:11px;color:var(--muted)}
+		.step.changed .dot,.step.added .dot,.step.removed .dot{border-color:var(--chg);color:var(--chg)}
+		.step.failed .dot{border-color:var(--delfg);background:var(--del);color:var(--delfg);font-weight:700}
+		.step .head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;min-height:24px}
+		.step .t{font-weight:500}.step.same .t{color:var(--muted);font-weight:400}
+		.step .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+		.step.failed .tag{color:var(--delfg);border-color:var(--delfg)}
+		.step .st{min-width:0}
 		.sbs{border-collapse:collapse;width:100%;table-layout:fixed;font:12px ui-monospace,monospace;margin:8px 0}
 		.sbs td{width:50%;padding:0 6px;vertical-align:top;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line)}
 		.sbs td.del{background:var(--del);color:var(--delfg)}
@@ -406,9 +519,9 @@ internal static class HtmlReport
 		var bar=document.createElement('div');bar.className='modes';var buttons=[];
 		function show(v){view.setAttribute('data-view',v);buttons.forEach(function(x){
 		var on=x.view===v;x.el.classList.toggle('on',on);x.el.setAttribute('aria-pressed',on?'true':'false');});}
-		[['unified','Unified'],['side','Side by side']].forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
+		[['side','Side by side'],['unified','Unified']].forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
 		el.addEventListener('click',function(){show(m[0]);});buttons.push({view:m[0],el:el});bar.appendChild(el);});
-		view.parentNode.insertBefore(bar,view);show('unified');});
+		view.parentNode.insertBefore(bar,view);show(view.getAttribute('data-view'));});
 		[].forEach.call(document.querySelectorAll('.imgs'),function(box){
 		var has=(box.getAttribute('data-has')||'').split(' ');
 		var modes=[['side','Side by side']];

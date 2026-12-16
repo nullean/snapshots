@@ -25,6 +25,7 @@ internal static partial class ReportData
 	private const int MaxNotes = 20;
 	private const int MaxWarnings = 50;
 	private const int MaxCommandChars = 500;
+	private const int MaxSteps = 500;
 
 	[GeneratedRegex("^[a-z0-9]{1,16}$", RegexOptions.CultureInvariant)]
 	private static partial Regex Extension();
@@ -108,7 +109,71 @@ internal static partial class ReportData
 			w.WriteString("command", e.Command);
 		if (e.KindName is not null)
 			w.WriteString("kindName", e.KindName);
+		if (e.Summary is not null)
+			w.WriteString("summary", e.Summary);
+		if (e.Differences is { Count: > 0 })
+		{
+			w.WriteStartArray("differences");
+			foreach (var line in e.Differences)
+				w.WriteStringValue(line);
+			w.WriteEndArray();
+		}
+
+		if (e.SourcePath is not null)
+			w.WriteString("sourcePath", e.SourcePath);
+		if (e.Steps is { Count: > 0 })
+		{
+			w.WriteStartArray("steps");
+			foreach (var step in e.Steps)
+			{
+				w.WriteStartObject();
+				w.WriteString("title", step.Title);
+				w.WriteString("state", step.State);
+				w.WriteBoolean("failed", step.Failed);
+				w.WriteNumber("hiddenLines", step.HiddenLines);
+				WriteHunks(w, step.Hunks);
+				w.WriteStartArray("differences");
+				foreach (var line in step.Differences)
+					w.WriteStringValue(line);
+				w.WriteEndArray();
+				w.WriteEndObject();
+			}
+
+			w.WriteEndArray();
+		}
+
+		if (e.Sections is { Count: > 0 })
+		{
+			w.WriteStartArray("sections");
+			foreach (var section in e.Sections)
+			{
+				w.WriteStartObject();
+				w.WriteString("title", section.Title);
+				w.WriteStartArray("lines");
+				foreach (var line in section.Lines)
+					w.WriteStringValue(line);
+				w.WriteEndArray();
+				w.WriteEndObject();
+			}
+
+			w.WriteEndArray();
+		}
+
 		w.WriteEndObject();
+	}
+
+	private static void WriteHunks(Utf8JsonWriter w, IReadOnlyList<IReadOnlyList<string>> hunks)
+	{
+		w.WriteStartArray("hunks");
+		foreach (var hunk in hunks)
+		{
+			w.WriteStartArray();
+			foreach (var line in hunk)
+				w.WriteStringValue(line);
+			w.WriteEndArray();
+		}
+
+		w.WriteEndArray();
 	}
 
 	/// <summary>
@@ -227,6 +292,73 @@ internal static partial class ReportData
 		}
 
 		var command = Optional(e, "command", MaxCommandChars);
+		var source = Optional(e, "sourcePath", 1000);
+		var differences = Strings(e, "differences", ReportLimits.MaxDiffLines, MaxLineChars, mask);
+		var sections = new List<ChangeSection>();
+		if (e.TryGetProperty("sections", out var sectionsJson) && sectionsJson.ValueKind == JsonValueKind.Array)
+		{
+			foreach (var section in sectionsJson.EnumerateArray().Take(MaxNotes))
+				sections.Add(
+					new ChangeSection(mask.Apply(Required(section, "title", 200)), Strings(section, "lines", ReportLimits.MaxDiffLines, MaxLineChars, mask))
+				);
+		}
+
+		var steps = new List<ChangeStep>();
+		if (e.TryGetProperty("steps", out var stepsJson) && stepsJson.ValueKind == JsonValueKind.Array)
+		{
+			if (stepsJson.GetArrayLength() > MaxSteps)
+			{
+				problem = $"an entry has more than {MaxSteps} steps";
+				return false;
+			}
+
+			var stepLines = ReportLimits.MaxDiffLines;
+			foreach (var step in stepsJson.EnumerateArray())
+			{
+				var state = Required(step, "state", 16);
+				if (state is not ("same" or "changed" or "added" or "removed"))
+				{
+					problem = "a step has a state that is not same, changed, added or removed";
+					return false;
+				}
+
+				var stepHunks = new List<IReadOnlyList<string>>();
+				var stepHidden = Math.Clamp(
+					step.TryGetProperty("hiddenLines", out var sh) && sh.ValueKind == JsonValueKind.Number ? sh.GetInt32() : 0,
+					0,
+					int.MaxValue / 2
+				);
+				foreach (var hunk in step.GetProperty("hunks").EnumerateArray())
+				{
+					var lines = new List<string>();
+					foreach (var line in hunk.EnumerateArray())
+					{
+						if (stepLines-- <= 0)
+						{
+							stepHidden++;
+							continue;
+						}
+
+						lines.Add(mask.Apply(Cut(line.GetString() ?? string.Empty, MaxLineChars)));
+					}
+
+					if (lines.Count > 0)
+						stepHunks.Add(lines);
+				}
+
+				steps.Add(
+					new ChangeStep(
+						mask.Apply(Required(step, "title", 500)),
+						state,
+						step.TryGetProperty("failed", out var f) && f.ValueKind == JsonValueKind.True,
+						stepHunks,
+						stepHidden,
+						Strings(step, "differences", ReportLimits.MaxDiffLines, MaxLineChars, mask)
+					)
+				);
+			}
+		}
+
 		entry = new ChangeEntry(
 			mask.Apply(Required(e, "key", 500)),
 			extension,
@@ -241,7 +373,12 @@ internal static partial class ReportData
 			before,
 			after,
 			command is null ? null : mask.Apply(command),
-			kind
+			kind,
+			Optional(e, "summary", 1000) is { } sm ? mask.Apply(sm) : null,
+			differences.Count == 0 ? null : differences,
+			source is null ? null : mask.Apply(source),
+			steps.Count == 0 ? null : steps,
+			sections.Count == 0 ? null : sections
 		);
 		return true;
 	}

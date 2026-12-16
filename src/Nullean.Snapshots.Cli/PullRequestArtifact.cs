@@ -20,7 +20,8 @@ internal sealed record PullRequestTarget(string Repository, int Number, string H
 /// <param name="Number">The pull request number the event lists, which is empty for a fork's run.</param>
 /// <param name="RunUrl">The finished run's page, <c>https</c> only.</param>
 /// <param name="ApiUrl">The API root, <c>https</c> only, without a trailing slash.</param>
-internal sealed record WorkflowRunTarget(string Repository, string HeadSha, int? Number, string? RunUrl, string ApiUrl);
+/// <param name="BlobUrl">Where the files of the run's branch are on GitHub, for links.</param>
+internal sealed record WorkflowRunTarget(string Repository, string HeadSha, int? Number, string? RunUrl, string ApiUrl, string? BlobUrl = null);
 
 /// <summary>What publishing did: <see cref="Published"/>, or <see cref="Message"/> says why not. Never an exception: a report is an extra and must not fail a build.</summary>
 internal sealed record PublishResult(bool Published, string Message);
@@ -222,7 +223,12 @@ internal static partial class PullRequestArtifact
 			var runUrl = run.TryGetProperty("html_url", out var u) && u.GetString() is { } url && url.StartsWith("https://", StringComparison.Ordinal)
 				? url
 				: null;
-			return new WorkflowRunTarget(repository, sha, number, runUrl, api);
+			var headRepo = run.TryGetProperty("head_repository", out var hr) && hr.ValueKind == JsonValueKind.Object
+				? hr.GetProperty("full_name").GetString()
+				: null;
+			var headBranch = run.TryGetProperty("head_branch", out var hb) ? hb.GetString() : null;
+			var blob = BlobLinks.Build(Get("GITHUB_SERVER_URL") ?? "https://github.com", headRepo ?? repository, headBranch ?? sha);
+			return new WorkflowRunTarget(repository, sha, number, runUrl, api, blob);
 		}
 		catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException)
 		{

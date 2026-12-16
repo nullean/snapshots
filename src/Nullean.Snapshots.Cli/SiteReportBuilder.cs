@@ -37,6 +37,7 @@ internal sealed record SiteJourneyResult(
 internal sealed class SiteReportBuilder(IFileSystem fs, string root, SecretMask mask, bool images)
 {
 	private const int MaxDetailChars = 20_000;
+	private const int MaxSteps = 500;
 
 	public ChangeReport Build(IReadOnlyList<SiteJourneyResult> results, ReportProvenance provenance)
 	{
@@ -83,6 +84,10 @@ internal sealed class SiteReportBuilder(IFileSystem fs, string root, SecretMask 
 			notes.Add("The comparison's message is cut here. Run snap journey compare locally for all of it.");
 		}
 
+		var message = FailureMessage.Parse(text);
+		var steps = Steps(result, message.Differences, notes);
+		// A difference that is in a step is shown there; the rest stay in a table of their own.
+		var loose = steps is null ? message.Differences : [.. message.Differences.Where(d => FailureMessage.StepOf(d) is null)];
 		return new ChangeEntry(
 			result.Id,
 			result.Extension,
@@ -93,12 +98,99 @@ internal sealed class SiteReportBuilder(IFileSystem fs, string root, SecretMask 
 			0,
 			[],
 			notes,
-			text,
+			message.IsStructured ? null : text,
 			"baseline",
 			"target",
 			"",
-			result.KindName
+			result.KindName,
+			message.Summary,
+			loose.Count == 0 ? null : loose,
+			message.Source,
+			steps,
+			message.Sections.Count == 0 ? null : message.Sections
 		);
+	}
+
+	/// <summary>
+	/// The steps of the two transcripts side by side, in order: <c>same</c> when a step reads the same on both sites, <c>changed</c> when
+	/// it does not, <c>added</c> or <c>removed</c> past the end of the shorter one. The step a difference is in comes from its path:
+	/// <c>$[2].tree[0]</c> is the third step, which is where the comparison failed.
+	/// </summary>
+	private List<ChangeStep>? Steps(SiteJourneyResult result, IReadOnlyList<string> differences, List<string> notes)
+	{
+		if (result.BaselinePath.Length == 0 || result.TargetPath.Length == 0)
+			return null;
+		string baseline;
+		string target;
+		try
+		{
+			baseline = ReadTranscript(result.BaselinePath);
+			target = ReadTranscript(result.TargetPath);
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+		{
+			notes.Add("The transcripts could not be read for a step view: " + mask.Apply(e.Message));
+			return null;
+		}
+
+		var before = FailureMessage.Split(baseline);
+		var after = FailureMessage.Split(target);
+		if (before.Count == 0 && after.Count == 0)
+			return null;
+		var failing = differences.Select(FailureMessage.StepOf).Where(i => i is not null).Select(i => i!.Value).ToHashSet();
+		var steps = new List<ChangeStep>();
+		var budget = ReportLimits.MaxDiffLines;
+		for (var i = 0; i < Math.Max(before.Count, after.Count) && i < MaxSteps; i++)
+		{
+			(string Title, string Body)? one = i < before.Count ? before[i] : null;
+			(string Title, string Body)? two = i < after.Count ? after[i] : null;
+			var state = one is null
+				? "added"
+				: two is null ? "removed" : one.Value.Body == two.Value.Body && one.Value.Title == two.Value.Title ? "same" : "changed";
+			var title = two?.Title ?? one!.Value.Title;
+			if (one is not null && two is not null && one.Value.Title != two.Value.Title)
+				title = $"{one.Value.Title} → {two.Value.Title}";
+			var hunks = new List<IReadOnlyList<string>>();
+			var hidden = 0;
+			if (state != "same")
+			{
+				foreach (var hunk in LineDiff.Hunks(one?.Body ?? string.Empty, two?.Body ?? string.Empty))
+				{
+					if (budget <= 0)
+					{
+						hidden += hunk.Count;
+						continue;
+					}
+
+					var shown = hunk.Count > budget ? [.. hunk.Take(budget)] : hunk;
+					hidden += hunk.Count - shown.Count;
+					budget -= shown.Count;
+					hunks.Add(shown);
+				}
+			}
+
+			steps.Add(new ChangeStep(
+				title,
+				state,
+				state != "same" && failing.Contains(i),
+				hunks,
+				hidden,
+				[.. differences.Where(d => FailureMessage.StepOf(d) == i).Select(FailureMessage.WithoutStep)]
+			));
+		}
+
+		// No path named a step (the format of a message not known): the first one that differs is where it failed.
+		if (!steps.Any(x => x.Failed) && steps.FindIndex(x => x.State != "same") is var first and >= 0)
+			steps[first] = steps[first] with { Failed = true };
+		return steps;
+	}
+
+	private string ReadTranscript(string path)
+	{
+		var scoped = SnapCli.ScopedTo(fs, fs.Path.GetDirectoryName(path)!);
+		if (scoped.FileInfo.New(path).Length > ReportLimits.MaxTextBytes)
+			return string.Empty;
+		return mask.Apply(SnapshotText.Normalize(scoped.File.ReadAllText(path, SnapshotText.Encoding)));
 	}
 
 	private ChangeEntry Picture(SiteJourneyResult result, ImageDifference picture, ReportPictures budget)
