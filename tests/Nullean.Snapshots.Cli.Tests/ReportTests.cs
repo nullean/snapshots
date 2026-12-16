@@ -142,7 +142,7 @@ public partial class ReportTests : IDisposable
 
 		Cli().Report("report.html", images: true, redact: null);
 
-		_out.ToString().Split('\n').Should().Contain($"::add-mask::{Token}");
+		_out.ToString().ReplaceLineEndings("\n").Split('\n').Should().Contain($"::add-mask::{Token}");
 	}
 
 	[Test]
