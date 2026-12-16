@@ -1,13 +1,25 @@
 name: 'Nullean.Snapshots report'
-description: 'Show what your snapshot tests changed on the pull request, as a pull request artifact: diffs, and before and after pictures. Publishes nothing when nothing differs'
+description: 'Show what your snapshot tests changed on the pull request, as a pull request artifact: diffs, and before and after pictures. Publishes nothing when nothing differs. Handles pull requests from forks in two steps: data from the pull request, published from a workflow_run'
 branding:
   icon: 'image'
   color: 'blue'
 
 # Run it after the tests, with `if: ${{ !cancelled() }}` so it runs when they fail, in a job that has
 # `pull-requests: write`. It reads the received snapshots the test run left in the workspace, so it needs the same checkout.
+#
+# A pull request from a fork has a read-only token, so it cannot publish. There the job that runs the tests passes `data:` (and
+# `publish: false`), uploads that file with actions/upload-artifact, and a workflow_run workflow that never checks out the pull
+# request's code runs this action with `mode: publish-data` on the downloaded file. See docs/workflow/ci.md.
 
 inputs:
+  mode:
+    description: '"report" (the default) builds the report from the received snapshots. "publish-data" publishes the data file of a pull request from a fork, and only works in a workflow_run workflow.'
+    required: false
+    default: 'report'
+  data:
+    description: 'In report mode: also write the report as data to this file, for a pull request from a fork. In publish-data mode: the data file to publish.'
+    required: false
+    default: ''
   name:
     description: 'The pull request artifact name. A re-run under the same name saves a new version of it. Use one per matrix leg.'
     required: false
@@ -96,13 +108,33 @@ runs:
         REDACT: ${{ inputs.redact }}
         PUBLISH: ${{ inputs.publish }}
         DRY_RUN: ${{ inputs.dry-run }}
+        MODE: ${{ inputs.mode }}
+        DATA: ${{ inputs.data }}
       run: |
-        args=(report --root "$ROOT")
-        [ -n "$HTML" ] && args+=(--html "$HTML")
-        [ "$IMAGES" = "false" ] && args+=(--no-images)
-        if [ "$PUBLISH" != "false" ]; then
-          args+=(--pr-artifact --pr-artifact-name "$NAME")
-          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
-        fi
+        case "$MODE" in
+          report)
+            args=(report --root "$ROOT")
+            [ -n "$HTML" ] && args+=(--html "$HTML")
+            [ -n "$DATA" ] && args+=(--data "$DATA")
+            [ "$IMAGES" = "false" ] && args+=(--no-images)
+            if [ "$PUBLISH" != "false" ]; then
+              args+=(--pr-artifact --pr-artifact-name "$NAME")
+              [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+            fi
+            ;;
+          publish-data)
+            if [ -z "$DATA" ]; then
+              echo "::error title=Nullean.Snapshots::mode publish-data needs the data input: the file the pull request's run uploaded."
+              exit 1
+            fi
+            args=(report-publish "$DATA" --root "$ROOT" --pr-artifact-name "$NAME")
+            [ -n "$HTML" ] && args+=(--html "$HTML")
+            [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+            ;;
+          *)
+            echo "::error title=Nullean.Snapshots::mode must be report or publish-data, not '$MODE'."
+            exit 1
+            ;;
+        esac
         while IFS= read -r pattern; do [ -n "$pattern" ] && args+=(--redact "$pattern"); done <<< "$REDACT"
         "$SNAP" "${args[@]}"

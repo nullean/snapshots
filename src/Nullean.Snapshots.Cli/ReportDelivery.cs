@@ -35,11 +35,13 @@ internal sealed class ReportDelivery(
 	];
 
 	/// <summary>The exit code for options that do not make sense together, or <see langword="null"/> when they do (a message is written).</summary>
-	public int? CheckOptions(string? html, bool prArtifact, string prArtifactName, bool dryRun)
+	public int? CheckOptions(string? html, bool prArtifact, string prArtifactName, bool dryRun, string? data = null)
 	{
-		if (string.IsNullOrWhiteSpace(html) && !prArtifact)
+		if (string.IsNullOrWhiteSpace(html) && !prArtifact && string.IsNullOrWhiteSpace(data))
 		{
-			error.WriteLine("Pass --html <file> to write the report, --pr-artifact to publish it to the pull request, or both.");
+			error.WriteLine(
+				"Pass --html <file> to write the report, --pr-artifact to publish it to the pull request, --data <file> to hand it to a workflow_run job, or any of them."
+			);
 			return ExitCode.Usage;
 		}
 
@@ -82,7 +84,10 @@ internal sealed class ReportDelivery(
 		string prArtifactName,
 		bool dryRun,
 		string noun,
-		CancellationToken cancel
+		PullRequestTarget? target = null,
+		string? data = null,
+		ReportClaim? claim = null,
+		CancellationToken cancel = default
 	)
 	{
 		foreach (var warning in report.Warnings)
@@ -114,9 +119,32 @@ internal sealed class ReportDelivery(
 			output.WriteLine($"Wrote {html}: {summary}.");
 		}
 
-		var published = prArtifact && await PublishAsync(page, prArtifactName, dryRun, cancel).ConfigureAwait(false);
+		if (!string.IsNullOrWhiteSpace(data) && WriteData(report, data, claim ?? new ReportClaim(null, null)) is { } failed)
+			return failed;
+		var published = prArtifact && await PublishAsync(page, prArtifactName, dryRun, target, cancel).ConfigureAwait(false);
 		WriteOutputs(changed, published);
 		return ExitCode.Ok;
+	}
+
+	/// <summary>
+	/// Writes the report as data (<see cref="ReportData"/>) for a trusted job to publish, which is how a fork's pull request gets a report:
+	/// its job cannot write to the pull request. Returns an exit code when the file cannot be written.
+	/// </summary>
+	private int? WriteData(ChangeReport report, string file, ReportClaim claim)
+	{
+		var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(root, file));
+		try
+		{
+			AtomicFile.Write(fileSystem, path, ReportData.Write(report, claim));
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			error.WriteLine($"Error: {file}: {e.Message}");
+			return ExitCode.Io;
+		}
+
+		output.WriteLine($"Wrote {file}: the report as data, for 'snap report-publish' in a workflow_run job.");
+		return null;
 	}
 
 	/// <summary>
@@ -138,9 +166,10 @@ internal sealed class ReportDelivery(
 	}
 
 	/// <summary>Publishes the page, or says why it did not: every outcome but a refusal to even try is a line, never a failure.</summary>
-	private async Task<bool> PublishAsync(string page, string name, bool dryRun, CancellationToken cancel)
+	private async Task<bool> PublishAsync(string page, string name, bool dryRun, PullRequestTarget? given, CancellationToken cancel)
 	{
-		var target = PullRequestArtifact.Resolve(fileSystem, env, out var reason);
+		var reason = string.Empty;
+		var target = given ?? PullRequestArtifact.Resolve(fileSystem, env, out reason);
 		if (target is null)
 		{
 			Warn($"No pull request artifact was published: {reason}.");
@@ -171,7 +200,7 @@ internal sealed class ReportDelivery(
 		return result.Published;
 	}
 
-	private void Warn(string message)
+	public void Warn(string message)
 	{
 		if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")
 			output.WriteLine($"::warning title=snap report::{GitHubActionsReport.Escape(message)}");
@@ -179,7 +208,7 @@ internal sealed class ReportDelivery(
 			error.WriteLine("Warning: " + message);
 	}
 
-	private static string ToolVersion() =>
+	public static string ToolVersion() =>
 		typeof(ReportDelivery).Assembly.GetCustomAttributes(
 			typeof(System.Reflection.AssemblyInformationalVersionAttribute),
 			false

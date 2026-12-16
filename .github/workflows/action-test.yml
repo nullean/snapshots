@@ -57,6 +57,7 @@ jobs:
         with:
           root: ${{ runner.temp }}/failing
           html: ${{ runner.temp }}/failing.html
+          data: ${{ runner.temp }}/failing.json
           dry-run: "true" # nothing is published from a test
           snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
 
@@ -66,6 +67,18 @@ jobs:
         with:
           root: ${{ runner.temp }}/clean
           html: ${{ runner.temp }}/clean.html
+          data: ${{ runner.temp }}/clean.json
+          dry-run: "true"
+          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
+
+      # Not a workflow_run, so snap refuses with a warning and exits 0: this exercises the mode's wiring, and that a refusal is no failure.
+      - name: Publish the data outside a workflow_run
+        id: publish
+        uses: ./
+        with:
+          mode: publish-data
+          root: ${{ runner.temp }}
+          data: failing.json
           dry-run: "true"
           snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
 
@@ -75,6 +88,7 @@ jobs:
           FAILING_PUBLISHED: ${{ steps.failing.outputs.published }}
           CLEAN_CHANGED: ${{ steps.clean.outputs.changed }}
           CLEAN_PUBLISHED: ${{ steps.clean.outputs.published }}
+          DATA_PUBLISHED: ${{ steps.publish.outputs.published }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [ "$FAILING_CHANGED" = "1" ] || fail "failing fixture: changed is '$FAILING_CHANGED', expected 1"
@@ -84,3 +98,6 @@ jobs:
           [ "$CLEAN_CHANGED" = "0" ] || fail "clean fixture: changed is '$CLEAN_CHANGED', expected 0"
           [ "$CLEAN_PUBLISHED" = "false" ] || fail "clean fixture: published is '$CLEAN_PUBLISHED'"
           [ ! -e "$RUNNER_TEMP/clean.html" ] || fail "clean fixture: a report was written although nothing changed"
+          grep -q '"key":"Acme.Tests/Table"' "$RUNNER_TEMP/failing.json" || fail "failing fixture: the data file does not name the snapshot"
+          [ ! -e "$RUNNER_TEMP/clean.json" ] || fail "clean fixture: data was written although nothing changed"
+          [ "$DATA_PUBLISHED" = "false" ] || fail "publish-data outside a workflow_run: published is '$DATA_PUBLISHED'"

@@ -14,6 +14,14 @@ namespace Nullean.Snapshots.Cli;
 /// <param name="ApiUrl">The API root, <c>https</c> only, without a trailing slash.</param>
 internal sealed record PullRequestTarget(string Repository, int Number, string HeadSha, string ApiUrl);
 
+/// <summary>The <c>workflow_run</c> a trusted job runs for: a finished run of a pull request's tests, whose data this job renders and publishes.</summary>
+/// <param name="Repository"><c>owner/name</c> of this repository.</param>
+/// <param name="HeadSha">The commit the finished run tested: the pull request's head, whichever repository it is in.</param>
+/// <param name="Number">The pull request number the event lists, which is empty for a fork's run.</param>
+/// <param name="RunUrl">The finished run's page, <c>https</c> only.</param>
+/// <param name="ApiUrl">The API root, <c>https</c> only, without a trailing slash.</param>
+internal sealed record WorkflowRunTarget(string Repository, string HeadSha, int? Number, string? RunUrl, string ApiUrl);
+
 /// <summary>What publishing did: <see cref="Published"/>, or <see cref="Message"/> says why not. Never an exception: a report is an extra and must not fail a build.</summary>
 internal sealed record PublishResult(bool Published, string Message);
 
@@ -109,6 +117,160 @@ internal static partial class PullRequestArtifact
 		{
 			reason = $"the event file could not be read ({e.GetType().Name})";
 			return null;
+		}
+	}
+
+	/// <summary>
+	/// The pull request a <c>pull_request</c> job runs for, as a claim to put in a data file: its number and head commit, fork or not. It is
+	/// only ever compared with what the trusted job reads from its own event, so a wrong one cannot publish anything, only be refused.
+	/// </summary>
+	public static ReportClaim ReadClaim(IFileSystem fs, IReadOnlyDictionary<string, string?> env)
+	{
+		var none = new ReportClaim(null, null);
+		if (
+			!env.TryGetValue("GITHUB_EVENT_NAME", out var name) || name != "pull_request" ||
+			!env.TryGetValue("GITHUB_EVENT_PATH", out var path) || string.IsNullOrWhiteSpace(path) || !fs.File.Exists(path)
+		)
+			return none;
+		try
+		{
+			using var document = JsonDocument.Parse(fs.File.ReadAllText(path, Encoding.UTF8));
+			var pull = document.RootElement.GetProperty("pull_request");
+			return new ReportClaim(pull.GetProperty("number").GetInt32(), pull.GetProperty("head").GetProperty("sha").GetString());
+		}
+		catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException)
+		{
+			return none;
+		}
+	}
+
+	/// <summary>
+	/// The finished run a <c>workflow_run</c> job was triggered for. Returns <see langword="null"/> and says why in <paramref name="reason"/>
+	/// when it is not a run of a pull request in this repository.
+	/// </summary>
+	public static WorkflowRunTarget? ResolveRun(IFileSystem fs, IReadOnlyDictionary<string, string?> env, out string reason)
+	{
+		string? Get(string name) => env.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+		reason = string.Empty;
+		if (Get("GITHUB_EVENT_NAME") != "workflow_run")
+		{
+			reason =
+				$"the event is '{Get("GITHUB_EVENT_NAME") ?? "none"}', not workflow_run: this command publishes what a pull request's run uploaded, from the workflow_run that follows it";
+			return null;
+		}
+
+		var repository = Get("GITHUB_REPOSITORY");
+		var eventPath = Get("GITHUB_EVENT_PATH");
+		if (repository is null || eventPath is null || !fs.File.Exists(eventPath))
+		{
+			reason = "GITHUB_REPOSITORY or GITHUB_EVENT_PATH is missing";
+			return null;
+		}
+
+		var api = (Get("GITHUB_API_URL") ?? "https://api.github.com").TrimEnd('/');
+		if (!Uri.TryCreate(api, UriKind.Absolute, out var apiUri) || apiUri.Scheme != Uri.UriSchemeHttps)
+		{
+			reason = "GITHUB_API_URL is not an https URL, so the token would not be sent to it";
+			return null;
+		}
+
+		try
+		{
+			using var document = JsonDocument.Parse(fs.File.ReadAllText(eventPath, Encoding.UTF8));
+			var run = document.RootElement.GetProperty("workflow_run");
+			if (run.GetProperty("event").GetString() != "pull_request")
+			{
+				reason = $"the run was triggered by '{run.GetProperty("event").GetString()}', not a pull request";
+				return null;
+			}
+
+			var runRepository = run.GetProperty("repository").GetProperty("full_name").GetString();
+			if (!string.Equals(runRepository, repository, StringComparison.OrdinalIgnoreCase))
+			{
+				reason = $"the run is of {runRepository}, not {repository}";
+				return null;
+			}
+
+			var sha = run.GetProperty("head_sha").GetString();
+			if (sha is not { Length: >= 40 })
+			{
+				reason = "the event has no head commit";
+				return null;
+			}
+
+			int? number = null;
+			if (run.TryGetProperty("pull_requests", out var pulls) && pulls.ValueKind == JsonValueKind.Array)
+			{
+				foreach (var pull in pulls.EnumerateArray())
+				{
+					// Only a pull request of this repository that is at the commit the run tested.
+					if (
+						pull.GetProperty("head").GetProperty("sha").GetString() == sha && string.Equals(
+							pull.GetProperty("base").GetProperty("repo").GetProperty("name").GetString(),
+							repository[(repository.IndexOf('/') + 1)..],
+							StringComparison.OrdinalIgnoreCase
+						)
+					)
+					{
+						number = pull.GetProperty("number").GetInt32();
+						break;
+					}
+				}
+			}
+
+			var runUrl = run.TryGetProperty("html_url", out var u) && u.GetString() is { } url && url.StartsWith("https://", StringComparison.Ordinal)
+				? url
+				: null;
+			return new WorkflowRunTarget(repository, sha, number, runUrl, api);
+		}
+		catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException)
+		{
+			reason = $"the event file could not be read ({e.GetType().Name})";
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// The open pull request of this repository whose head is <see cref="WorkflowRunTarget.HeadSha"/>, for a run whose event does not list
+	/// one (a fork's run never does). Exactly one must match: the number is then GitHub's word, not the uploaded file's.
+	/// </summary>
+	public static async Task<(int? Number, string? Problem)> FindPullRequestAsync(
+		HttpClient http,
+		WorkflowRunTarget run,
+		string token,
+		CancellationToken cancel = default
+	)
+	{
+		try
+		{
+			using var request = Request(HttpMethod.Get, $"{run.ApiUrl}/repos/{run.Repository}/commits/{run.HeadSha}/pulls", token, null);
+			using var response = await http.SendAsync(request, cancel).ConfigureAwait(false);
+			if (!response.IsSuccessStatusCode)
+				return (null, await Refused(response, "finding the pull request", token, cancel).ConfigureAwait(false));
+			using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
+			var matching = new List<int>();
+			foreach (var pull in body.RootElement.EnumerateArray())
+			{
+				if (
+					pull.GetProperty("state").GetString() == "open" && pull.GetProperty("head").GetProperty("sha").GetString() == run.HeadSha && string.Equals(
+						pull.GetProperty("base").GetProperty("repo").GetProperty("full_name").GetString(),
+						run.Repository,
+						StringComparison.OrdinalIgnoreCase
+					)
+				)
+					matching.Add(pull.GetProperty("number").GetInt32());
+			}
+
+			return matching.Count == 1
+				? (matching[0], null)
+				: (null, matching.Count == 0
+					? "no open pull request of this repository is at the commit the run tested"
+					: "more than one open pull request is at the commit the run tested");
+		}
+		catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+		{
+			return (null, $"GitHub could not be reached ({e.GetType().Name}: {Cut(e.Message, token)})");
 		}
 	}
 

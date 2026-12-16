@@ -24,6 +24,7 @@ internal sealed class SnapCommands
 	/// <param name="prArtifact">Publish the report to the pull request this GitHub Actions job runs for, as a pull request artifact. Needs GITHUB_TOKEN with pull-requests: write. Publishes nothing when nothing differs, and a refusal is a warning, not a failure.</param>
 	/// <param name="prArtifactName">The artifact's name: a re-run under the same name saves a new version of it. Use one per matrix leg.</param>
 	/// <param name="dryRun">With --pr-artifact: say what would be published and publish nothing.</param>
+	/// <param name="data">Write the report as data to this file instead of, or as well as, publishing it: for a pull request from a fork, whose job cannot write to the pull request. A workflow_run job publishes it with 'snap report-publish'. Nothing is written when nothing differs.</param>
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>
 	/// <param name="cancellationToken">Cancels a publish in progress.</param>
 	public static Task<int> Report(
@@ -33,9 +34,32 @@ internal sealed class SnapCommands
 		bool prArtifact = false,
 		string prArtifactName = "snapshots",
 		bool dryRun = false,
+		string? data = null,
 		string? root = null,
 		CancellationToken cancellationToken = default
-	) => Cli(root).ReportAsync(html, !noImages, redact, prArtifact, prArtifactName, dryRun, cancellationToken);
+	) => Cli(root).ReportAsync(html, !noImages, redact, prArtifact, prArtifactName, dryRun, data, cancellationToken);
+
+	/// <summary>
+	/// Publish the report a pull request's run wrote with 'snap report --data', from the workflow_run job that follows it. This is how a
+	/// pull request from a fork gets a report: the fork's job uploads data and never has a token that writes, and this job, which is
+	/// trusted and never runs the fork's code, validates and renders it again. Run it only from a workflow_run workflow.
+	/// </summary>
+	/// <param name="file">The data file, from the artifact the pull request's run uploaded.</param>
+	/// <param name="prArtifactName">The artifact's name: a re-run under the same name saves a new version of it.</param>
+	/// <param name="redact">A regular expression whose matches are masked too. Repeat it for more.</param>
+	/// <param name="html">Also write the rendered page to this file.</param>
+	/// <param name="dryRun">Say what would be published and publish nothing.</param>
+	/// <param name="root">The folder the data file and --html are relative to. Defaults to the current folder.</param>
+	/// <param name="cancellationToken">Cancels a publish in progress.</param>
+	public static Task<int> ReportPublish(
+		[Argument] string file,
+		string prArtifactName = "snapshots",
+		string[]? redact = null,
+		string? html = null,
+		bool dryRun = false,
+		string? root = null,
+		CancellationToken cancellationToken = default
+	) => Cli(root).PublishDataAsync(file, prArtifactName, redact, html, dryRun, cancellationToken);
 
 	/// <summary>Show how a received snapshot differs from its verified file.</summary>
 	/// <param name="key">A key from 'snap status', any unique suffix of one, or a glob.</param>
