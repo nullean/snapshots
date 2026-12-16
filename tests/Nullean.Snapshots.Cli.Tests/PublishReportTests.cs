@@ -441,6 +441,78 @@ public class PublishReportTests : IDisposable
 	}
 
 	/// <summary>A GitHub that answers the pull request read and the artifact write, and records what was sent.</summary>
+	private Task<int> Action(params (string Input, string Value)[] inputs)
+	{
+		foreach (var (input, value) in inputs)
+			_env["INPUT_" + input.ToUpperInvariant()] = value;
+		return Cli().ActionAsync();
+	}
+
+	[Test]
+	public async Task TheActionPublishesWithTheTokenInputWhenTheEnvironmentHasNone()
+	{
+		_env.Remove("GITHUB_TOKEN");
+
+		(await Action(("token", "from-the-input"), ("name", "snapshots linux"))).Should().Be(ExitCode.Ok);
+
+		_http.Requests.Should().Contain(r => r.Method == "PUT" && r.Url.EndsWith("/artifacts/snapshots%20linux", StringComparison.Ordinal));
+		_http.Requests.Should().OnlyContain(r => r.Authorization == "Bearer from-the-input");
+	}
+
+	[Test]
+	public async Task TheActionWritesTheFileAndPublishesNothingWithPublishFalse()
+	{
+		(await Action(("publish", "false"), ("html", "report.html"))).Should().Be(ExitCode.Ok);
+
+		_http.Requests.Should().BeEmpty();
+		_fs.File.Exists(P("report.html")).Should().BeTrue();
+	}
+
+	[Test]
+	public async Task TheActionDryRunSendsNothing()
+	{
+		await Action(("dry-run", "true"));
+
+		_http.Requests.Should().BeEmpty();
+		_out.ToString().Should().Contain("Dry run: would publish 'snapshots'");
+	}
+
+	[Test]
+	public async Task TheActionLeavesPicturesOutAndMasksTheRedactLinesWhenAsked()
+	{
+		_fs.AddFile(Received("Rendering", "Table.received.txt"), new("b acme-1234 x\n"));
+
+		await Action(("images", "false"), ("redact", "acme-[0-9]+\n\n"), ("html", "report.html"), ("publish", "false"));
+
+		_fs.File.ReadAllText(P("report.html")).Should().NotContain("acme-1234").And.Contain("***");
+	}
+
+	[Test]
+	public async Task TheActionWritesDataForAFork()
+	{
+		await Action(("publish", "false"), ("data", "report.json"));
+
+		_fs.File.Exists(P("report.json")).Should().BeTrue();
+		_http.Requests.Should().BeEmpty();
+	}
+
+	[Test]
+	public async Task TheActionPublishDataModeNeedsTheDataInput()
+	{
+		(await Action(("mode", "publish-data"))).Should().Be(ExitCode.Usage);
+
+		_err.ToString().Should().Contain("needs the data input");
+	}
+
+	[Test]
+	public async Task TheActionRefusesAModeItDoesNotKnow()
+	{
+		(await Action(("mode", "<script>"))).Should().Be(ExitCode.Usage);
+
+		_err.ToString().Should().Contain("mode must be report or publish-data");
+		_http.Requests.Should().BeEmpty();
+	}
+
 	private sealed class Recorder : HttpMessageHandler
 	{
 		public List<Sent> Requests { get; } = [];

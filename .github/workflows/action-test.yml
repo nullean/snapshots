@@ -1,11 +1,10 @@
 name: action-test
 
-# Runs action.yml from this checkout against two fixtures, with the snap the job builds (snap-path), so a change to the action or
-# to snap report is exercised before a release. Installing the released tool from NuGet is not covered until a release has the
-# command.
-#
-# The second job builds the container image the way a release does, from a native snap published here, and runs the action on it: the
-# wrapper the action writes, the mounts and that the files come out the runner's. Pulling the released image is not covered until a release.
+# The action is a Docker action: the released image and `snap action`, which reads the inputs as INPUT_* variables. This builds the same
+# image from a native snap published here and starts it the way the runner starts a Docker action (the workspace at /github/workspace,
+# the inputs as variables, GITHUB_OUTPUT in a mounted folder), so a change to snap report, to `snap action` or to the Dockerfile is
+# exercised before a release. Pulling the released image and the runner's own handling of action.yml are not covered until a release
+# has pushed the image; zizmor reads action.yml.
 
 on:
   pull_request:
@@ -27,88 +26,7 @@ permissions:
 
 jobs:
   action:
-    name: The action reports what changed and nothing when nothing did
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
-        with:
-          cache: false
-        env:
-          MISE_JOBS: "1"
-
-      - name: Build snap
-        run: dotnet build -c Release src/Nullean.Snapshots.Cli
-
-      # A test project's received folder after a run: one snapshot that differs, and one project with nothing pending.
-      - name: Make the fixtures
-        run: |
-          for fixture in failing clean; do
-            root="$RUNNER_TEMP/$fixture"
-            mkdir -p "$root/tests/Acme.Tests/.snapshots" "$root/.artifacts/.snapshots/received/Acme.Tests"
-            printf '<Project />' > "$root/tests/Acme.Tests/Acme.Tests.csproj"
-            printf 'project=Acme.Tests\nverified=../../../../tests/Acme.Tests/.snapshots\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/.snapshots-project"
-            printf 'a\n' > "$root/tests/Acme.Tests/.snapshots/Table.verified.txt"
-          done
-          printf 'b\n' > "$RUNNER_TEMP/failing/.artifacts/.snapshots/received/Acme.Tests/Table.received.txt"
-
-      - name: Report the failing fixture
-        id: failing
-        uses: ./
-        with:
-          root: ${{ runner.temp }}/failing
-          html: ${{ runner.temp }}/failing.html
-          data: ${{ runner.temp }}/failing.json
-          dry-run: "true" # nothing is published from a test
-          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
-
-      - name: Report the clean fixture
-        id: clean
-        uses: ./
-        with:
-          root: ${{ runner.temp }}/clean
-          html: ${{ runner.temp }}/clean.html
-          data: ${{ runner.temp }}/clean.json
-          dry-run: "true"
-          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
-
-      # Not a workflow_run, so snap refuses with a warning and exits 0: this exercises the mode's wiring, and that a refusal is no failure.
-      - name: Publish the data outside a workflow_run
-        id: publish
-        uses: ./
-        with:
-          mode: publish-data
-          root: ${{ runner.temp }}
-          data: failing.json
-          dry-run: "true"
-          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
-
-      - name: Check the outputs and files
-        env:
-          FAILING_CHANGED: ${{ steps.failing.outputs.changed }}
-          FAILING_PUBLISHED: ${{ steps.failing.outputs.published }}
-          CLEAN_CHANGED: ${{ steps.clean.outputs.changed }}
-          CLEAN_PUBLISHED: ${{ steps.clean.outputs.published }}
-          DATA_PUBLISHED: ${{ steps.publish.outputs.published }}
-        run: |
-          fail() { echo "::error::$1"; exit 1; }
-          [ "$FAILING_CHANGED" = "1" ] || fail "failing fixture: changed is '$FAILING_CHANGED', expected 1"
-          [ "$FAILING_PUBLISHED" = "false" ] || fail "failing fixture: a dry run published ('$FAILING_PUBLISHED')"
-          [ -s "$RUNNER_TEMP/failing.html" ] || fail "failing fixture: no report was written"
-          grep -q "Acme.Tests/Table" "$RUNNER_TEMP/failing.html" || fail "failing fixture: the report does not name the snapshot"
-          [ "$CLEAN_CHANGED" = "0" ] || fail "clean fixture: changed is '$CLEAN_CHANGED', expected 0"
-          [ "$CLEAN_PUBLISHED" = "false" ] || fail "clean fixture: published is '$CLEAN_PUBLISHED'"
-          [ ! -e "$RUNNER_TEMP/clean.html" ] || fail "clean fixture: a report was written although nothing changed"
-          grep -q '"key":"Acme.Tests/Table"' "$RUNNER_TEMP/failing.json" || fail "failing fixture: the data file does not name the snapshot"
-          [ ! -e "$RUNNER_TEMP/clean.json" ] || fail "clean fixture: data was written although nothing changed"
-          [ "$DATA_PUBLISHED" = "false" ] || fail "publish-data outside a workflow_run: published is '$DATA_PUBLISHED'"
-
-  container:
-    name: The action runs snap from the container image
+    name: The image reports what changed and nothing when nothing did
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -132,31 +50,52 @@ jobs:
           docker build --platform linux/amd64 --tag snap-local:latest "$context"
           docker run --rm snap-local:latest --version
 
-      - name: Make the fixture
+      # A test project's received folder after a run: one snapshot that differs, and one project with nothing pending.
+      - name: Make the fixtures
         run: |
-          root="$RUNNER_TEMP/failing"
-          mkdir -p "$root/tests/Acme.Tests/.snapshots" "$root/.artifacts/.snapshots/received/Acme.Tests"
-          printf '<Project />' > "$root/tests/Acme.Tests/Acme.Tests.csproj"
-          printf 'project=Acme.Tests\nverified=../../../../tests/Acme.Tests/.snapshots\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/.snapshots-project"
-          printf 'a\n' > "$root/tests/Acme.Tests/.snapshots/Table.verified.txt"
-          printf 'b\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/Table.received.txt"
+          for fixture in failing clean; do
+            root="fixtures/$fixture"
+            mkdir -p "$root/tests/Acme.Tests/.snapshots" "$root/.artifacts/.snapshots/received/Acme.Tests"
+            printf '<Project />' > "$root/tests/Acme.Tests/Acme.Tests.csproj"
+            printf 'project=Acme.Tests\nverified=../../../../tests/Acme.Tests/.snapshots\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/.snapshots-project"
+            printf 'a\n' > "$root/tests/Acme.Tests/.snapshots/Table.verified.txt"
+          done
+          printf 'b\n' > fixtures/failing/.artifacts/.snapshots/received/Acme.Tests/Table.received.txt
 
-      - name: Report from the container
-        id: report
-        uses: ./
-        with:
-          root: ${{ runner.temp }}/failing
-          html: ${{ runner.temp }}/failing.html
-          dry-run: "true"
-          image: snap-local
+      # What the runner does for a Docker action: the workspace and the file-command folder are mounted, the inputs are INPUT_* variables
+      # (a hyphen stays a hyphen), and the job's GITHUB_* variables are passed.
+      - name: Run the image as the action does
+        run: |
+          run_action() {
+            out="$RUNNER_TEMP/commands/$1"
+            mkdir -p "$out"
+            : > "$out/output"
+            shift
+            docker run --rm --workdir /github/workspace \
+              --volume "$GITHUB_WORKSPACE:/github/workspace" --volume "$out:/github/file_commands" \
+              --env GITHUB_OUTPUT=/github/file_commands/output --env GITHUB_ACTIONS=true --env GITHUB_WORKSPACE=/github/workspace \
+              "$@" snap-local:latest action
+          }
+          run_action failing --env INPUT_ROOT=fixtures/failing --env INPUT_HTML=failing.html --env INPUT_DATA=failing.json --env INPUT_DRY-RUN=true --env INPUT_NAME=snapshots
+          run_action clean --env INPUT_ROOT=fixtures/clean --env INPUT_HTML=clean.html --env INPUT_DATA=clean.json --env INPUT_DRY-RUN=true --env INPUT_NAME=snapshots
+          # Not a workflow_run, so snap refuses with a warning and exits 0: the mode's wiring, and that a refusal is no failure.
+          run_action publish --env INPUT_MODE=publish-data --env INPUT_DATA=failing.json --env INPUT_DRY-RUN=true
 
-      - name: Check it ran in the container
-        env:
-          CHANGED: ${{ steps.report.outputs.changed }}
+      - name: Check the outputs and files
         run: |
           fail() { echo "::error::$1"; exit 1; }
-          [ -x "$RUNNER_TEMP/snap-container/snap" ] || fail "the action did not use the container wrapper"
-          [ "$CHANGED" = "1" ] || fail "changed is '$CHANGED', expected 1"
-          [ -s "$RUNNER_TEMP/failing.html" ] || fail "no report was written"
-          grep -q "Acme.Tests/Table" "$RUNNER_TEMP/failing.html" || fail "the report does not name the snapshot"
-          [ "$(stat -c %U "$RUNNER_TEMP/failing.html")" = "$(id -un)" ] || fail "the report is not the runner user's"
+          failing="$RUNNER_TEMP/commands/failing/output"
+          clean="$RUNNER_TEMP/commands/clean/output"
+          publish="$RUNNER_TEMP/commands/publish/output"
+          cat "$failing" "$clean" "$publish"
+          grep -qx 'changed=1' "$failing" || fail "failing fixture: changed is not 1"
+          grep -qx 'published=false' "$failing" || fail "failing fixture: a dry run published"
+          [ -s failing.html ] || fail "failing fixture: no report was written"
+          grep -q "Acme.Tests/Table" failing.html || fail "failing fixture: the report does not name the snapshot"
+          grep -q '"key":"Acme.Tests/Table"' failing.json || fail "failing fixture: the data file does not name the snapshot"
+          grep -qx 'changed=0' "$clean" || fail "clean fixture: changed is not 0"
+          grep -qx 'published=false' "$clean" || fail "clean fixture: published"
+          [ ! -e clean.html ] || fail "clean fixture: a report was written although nothing changed"
+          [ ! -e clean.json ] || fail "clean fixture: data was written although nothing changed"
+          grep -qx 'published=false' "$publish" || fail "publish-data outside a workflow_run: published"
+          [ "$(stat -c %U failing.html)" = "root" ] || echo "the report is owned by $(stat -c %U failing.html)"

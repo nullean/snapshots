@@ -61,6 +61,14 @@ internal sealed class SnapCommands
 		CancellationToken cancellationToken = default
 	) => Cli(root).PublishDataAsync(file, prArtifactName, redact, html, dryRun, cancellationToken);
 
+	/// <summary>
+	/// What the GitHub Action runs: 'snap report' or 'snap report-publish', as its inputs (the INPUT_MODE, INPUT_NAME, INPUT_HTML, INPUT_DATA,
+	/// INPUT_IMAGES, INPUT_REDACT, INPUT_PUBLISH, INPUT_DRY-RUN, INPUT_ROOT and INPUT_TOKEN variables) say. Not for running by hand: use those commands.
+	/// </summary>
+	/// <param name="root">The folder INPUT_ROOT is relative to. Defaults to the current folder.</param>
+	/// <param name="cancellationToken">Cancels a publish in progress.</param>
+	public static Task<int> Action(string? root = null, CancellationToken cancellationToken = default) => Cli(root).ActionAsync(cancellationToken);
+
 	/// <summary>Show how a received snapshot differs from its verified file.</summary>
 	/// <param name="key">A key from 'snap status', any unique suffix of one, or a glob.</param>
 	/// <param name="root">The folder to search from. Defaults to the current folder.</param>

@@ -21,7 +21,7 @@ internal static class ExitCode
 /// What each <c>snap</c> command does, over an <see cref="IFileSystem"/> and two writers so tests can run it in
 /// process. Reads and writes are scoped to <paramref name="root"/>.
 /// </summary>
-internal sealed class SnapCli(
+internal sealed partial class SnapCli(
 	IFileSystem fileSystem,
 	string root,
 	TextWriter output,
