@@ -79,7 +79,7 @@ jobs:
           run_action failing --env INPUT_ROOT=fixtures/failing --env INPUT_HTML=failing.html --env INPUT_DATA=failing.json --env INPUT_DRY-RUN=true --env INPUT_NAME=snapshots
           run_action clean --env INPUT_ROOT=fixtures/clean --env INPUT_HTML=clean.html --env INPUT_DATA=clean.json --env INPUT_DRY-RUN=true --env INPUT_NAME=snapshots
           # Not a workflow_run, so snap refuses with a warning and exits 0: the mode's wiring, and that a refusal is no failure.
-          run_action publish --env INPUT_MODE=publish-data --env INPUT_DATA=failing.json --env INPUT_DRY-RUN=true
+          run_action publish --env INPUT_MODE=publish-data --env INPUT_ROOT=fixtures/failing --env INPUT_DATA=failing.json --env INPUT_DRY-RUN=true
 
       - name: Check the outputs and files
         run: |
@@ -90,12 +90,12 @@ jobs:
           cat "$failing" "$clean" "$publish"
           grep -qx 'changed=1' "$failing" || fail "failing fixture: changed is not 1"
           grep -qx 'published=false' "$failing" || fail "failing fixture: a dry run published"
-          [ -s failing.html ] || fail "failing fixture: no report was written"
-          grep -q "Acme.Tests/Table" failing.html || fail "failing fixture: the report does not name the snapshot"
-          grep -q '"key":"Acme.Tests/Table"' failing.json || fail "failing fixture: the data file does not name the snapshot"
+          [ -s fixtures/failing/failing.html ] || fail "failing fixture: no report was written"
+          grep -q "Acme.Tests/Table" fixtures/failing/failing.html || fail "failing fixture: the report does not name the snapshot"
+          grep -q '"key":"Acme.Tests/Table"' fixtures/failing/failing.json || fail "failing fixture: the data file does not name the snapshot"
           grep -qx 'changed=0' "$clean" || fail "clean fixture: changed is not 0"
           grep -qx 'published=false' "$clean" || fail "clean fixture: published"
-          [ ! -e clean.html ] || fail "clean fixture: a report was written although nothing changed"
-          [ ! -e clean.json ] || fail "clean fixture: data was written although nothing changed"
+          [ ! -e fixtures/clean/clean.html ] || fail "clean fixture: a report was written although nothing changed"
+          [ ! -e fixtures/clean/clean.json ] || fail "clean fixture: data was written although nothing changed"
           grep -qx 'published=false' "$publish" || fail "publish-data outside a workflow_run: published"
-          [ "$(stat -c %U failing.html)" = "root" ] || echo "the report is owned by $(stat -c %U failing.html)"
+          [ "$(stat -c %U fixtures/failing/failing.html)" = "root" ] || echo "the report is owned by $(stat -c %U fixtures/failing/failing.html)"

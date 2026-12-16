@@ -123,8 +123,7 @@ nothing is built or published when nothing differs. The same guards apply, since
 
 The same step is an action in this repository. It is a Docker action: the runner pulls `ghcr.io/nullean/snap` (the native `snap` on distroless, pushed by
 every release), so the job needs no .NET SDK and no NuGet. It runs on **Linux runners only**; on Windows or macOS run `snap report` yourself. It
-reads the received snapshots the test step left in the workspace, and publishes the report. Paths you give it (`root`, `html`, `data`) are relative to
-the workspace.
+reads the received snapshots the test step left in the workspace, and publishes the report. `root` is relative to the workspace, and `html` and `data` to `root`.
 
 ```yaml
 permissions:
