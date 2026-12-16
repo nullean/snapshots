@@ -1,0 +1,108 @@
+name: 'Nullean.Snapshots report'
+description: 'Show what your snapshot tests changed on the pull request, as a pull request artifact: diffs, and before and after pictures. Publishes nothing when nothing differs'
+branding:
+  icon: 'image'
+  color: 'blue'
+
+# Run it after the tests, with `if: ${{ !cancelled() }}` so it runs when they fail, in a job that has
+# `pull-requests: write`. It reads the received snapshots the test run left in the workspace, so it needs the same checkout.
+
+inputs:
+  name:
+    description: 'The pull request artifact name. A re-run under the same name saves a new version of it. Use one per matrix leg.'
+    required: false
+    default: 'snapshots'
+  root:
+    description: 'The folder to look for received snapshots from.'
+    required: false
+    default: '.'
+  html:
+    description: 'Also write the report to this file, for actions/upload-artifact. Empty writes none.'
+    required: false
+    default: ''
+  images:
+    description: 'Include the pictures of image snapshots. Set to false when screenshots may show secrets: pictures cannot be masked.'
+    required: false
+    default: 'true'
+  redact:
+    description: 'Regular expressions, one per line, whose matches are masked in the report on top of the built-in masks.'
+    required: false
+    default: ''
+  publish:
+    description: 'Publish the report to the pull request. Set to false to only write the file (html).'
+    required: false
+    default: 'true'
+  dry-run:
+    description: 'Say what would be published and publish nothing.'
+    required: false
+    default: 'false'
+  token:
+    description: 'The token that publishes; it needs pull-requests: write.'
+    required: false
+    default: ${{ github.token }}
+  version:
+    description: 'The Nullean.Snapshots.Cli version to install, 0.25.0 or later. Defaults to the latest release.'
+    required: false
+    default: ''
+  snap-path:
+    description: 'An snap executable to use instead of installing the tool, for a repository that builds it.'
+    required: false
+    default: ''
+
+outputs:
+  changed:
+    description: 'How many snapshots differ. 0 when none do, and then nothing is published.'
+    value: ${{ steps.report.outputs.changed }}
+  published:
+    description: 'true when a pull request artifact was published, false when not (nothing changed, not a pull request, dry run, or GitHub refused).'
+    value: ${{ steps.report.outputs.published }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Find snap
+      id: snap
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        SNAP_PATH: ${{ inputs.snap-path }}
+      run: |
+        if [ -n "$SNAP_PATH" ]; then
+          echo "path=$SNAP_PATH" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if ! command -v dotnet >/dev/null 2>&1; then
+          echo "::error title=Nullean.Snapshots::dotnet is not installed. Add actions/setup-dotnet before this step, or pass snap-path."
+          exit 1
+        fi
+        tools="$RUNNER_TEMP/snap-tool"
+        if [ -n "$VERSION" ]; then
+          dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools" --version "$VERSION"
+        else
+          dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools"
+        fi
+        echo "path=$tools/snap" >> "$GITHUB_OUTPUT"
+
+    - name: Report
+      id: report
+      shell: bash
+      env:
+        SNAP: ${{ steps.snap.outputs.path }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        NAME: ${{ inputs.name }}
+        ROOT: ${{ inputs.root }}
+        HTML: ${{ inputs.html }}
+        IMAGES: ${{ inputs.images }}
+        REDACT: ${{ inputs.redact }}
+        PUBLISH: ${{ inputs.publish }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        args=(report --root "$ROOT")
+        [ -n "$HTML" ] && args+=(--html "$HTML")
+        [ "$IMAGES" = "false" ] && args+=(--no-images)
+        if [ "$PUBLISH" != "false" ]; then
+          args+=(--pr-artifact --pr-artifact-name "$NAME")
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+        fi
+        while IFS= read -r pattern; do [ -n "$pattern" ] && args+=(--redact "$pattern"); done <<< "$REDACT"
+        "$SNAP" "${args[@]}"
