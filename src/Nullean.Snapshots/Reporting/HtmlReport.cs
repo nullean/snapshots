@@ -430,7 +430,7 @@ internal static class HtmlReport
 		body{margin:0;padding:0 16px 48px;background:var(--bg);color:var(--fg);font:14px/1.6 "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
 		body{background-image:radial-gradient(at 10% 0,rgba(159,201,234,.13) 0,transparent 50%),radial-gradient(at 92% 0,rgba(198,221,122,.09) 0,transparent 46%);background-repeat:no-repeat;background-attachment:fixed}
 		header,main,footer{max-width:1100px;margin:0 auto}
-		h1{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:26px;letter-spacing:-.02em;margin:28px 0 4px}.logo{display:block;margin-top:24px}h2{font-size:16px}
+		h1{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:26px;letter-spacing:-.02em;margin:28px 0 4px}.logo{float:right;margin:12px 0 0 16px}header::after{content:"";display:block;clear:both}h2{font-size:16px}
 		.summary{margin:0;font-size:15px}.hint{margin:4px 0 12px;color:var(--muted)}
 		code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 		.filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
