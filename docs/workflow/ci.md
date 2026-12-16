@@ -108,6 +108,13 @@ steps:
 - **Not from `pull_request_target`, and not from a fork's pull request.** A `pull_request_target` job holds a token that can write while running the
   pull request's code, so `snap report` refuses it. A fork's `pull_request` token is read-only, so there is nothing to publish with.
 
+### Site comparisons
+
+`snap journey compare` takes the same options: `--html <file>`, `--pr-artifact` (the artifact is named `site-compare`), `--pr-artifact-name`,
+`--redact`, `--no-images` and `--dry-run`. Its page shows the journeys that differ with the rules that would explain them, and each screenshot
+that differs beside the other site's, with the diff and the zoom. It is built even when the comparison fails, which is when it is wanted, and
+nothing is built or published when nothing differs. The same guards apply, since both commands share the publishing code.
+
 ### As a GitHub Action
 
 The same step is an action in this repository. It installs `snap` as a dotnet tool (so the job needs a .NET SDK, which GitHub's runners have),

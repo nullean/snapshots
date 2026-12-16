@@ -243,6 +243,12 @@ that differs in what it says differs in pixels, so on a live site `report` is th
 should look the same. `--screenshot-on-failure` takes a screenshot when a step fails on either site. With `--artifacts <folder>`
 each site writes to a folder of that name inside it, and pictures are not compared.
 
+`--html <file>` writes a self-contained page of what differs, as [`snap report`](#a-page-of-the-changes) does for snapshots: a section for each journey
+whose transcripts differ in a way no rule explains (with the message above, rule suggestions included), and one for each screenshot that differs,
+with the baseline, the target, the diff and the zoom. `--pr-artifact` publishes it to the pull request under the name `site-compare`
+(`--pr-artifact-name` changes it, `--dry-run` says what would be published), and `--redact` and `--no-images` work as they do for `snap report`.
+When nothing differs nothing is written or published, and the exit code is the comparison's own.
+
 `snap http compare` does the same for `.http` files:
 
 ```sh

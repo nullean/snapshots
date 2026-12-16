@@ -24,6 +24,7 @@ snap journey run 'tests/Shop.Tests/journeys/**/*.journey' --base-url http://loca
 snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://localhost:5000
 snap process run --snapshot tests/Shop.Tests/process/tls12.process --timeout 30 -- openssl s_client -tls1_2   # run a program, pin exit code + stdout + stderr
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
+snap journey compare ... --html site.html          # the same page for a site comparison: journeys that differ, screenshots with baseline, target and diff; --pr-artifact publishes it as "site-compare"
 snap journey compare ... --reuse-baseline --record 'journeys/known/{name}.differences'
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
 snap http load 'http/browse.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000   # p50/p90/p99/max, shed arrivals; not a snapshot

@@ -60,7 +60,7 @@
 <footer>
 <p>Written by <code>snap 1.2.3</code> for commit <code>0123456789ab</code> in <a href="https://github.com/acme/shop/actions/runs/42" rel="noreferrer noopener">this workflow run</a>.</p>
 <p>2 values were masked as *** because they looked like credentials.</p>
-<p class="digest">Report data SHA-256 <code>2ac542337af9281a9354096b935cb1ca584f1889c80ba77d2ac7a37769fc7481</code></p>
+<p class="digest">Report data SHA-256 <code>6289e04f030f3ff9dca603eade7e53690443363a0b9a401bb7b90802a3ea9f2e</code></p>
 </footer>
 <script>(the page's script)</script>
 </body>

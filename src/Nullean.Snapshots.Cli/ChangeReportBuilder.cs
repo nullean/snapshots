@@ -1,6 +1,5 @@
 using System.IO.Abstractions;
 using System.Security;
-using Nullean.Snapshots.Images;
 using Nullean.Snapshots.Reporting;
 
 namespace Nullean.Snapshots.Cli;
@@ -18,7 +17,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 		var entries = new List<ChangeEntry>();
 		var warnings = new List<string>();
 		var omitted = new List<string>();
-		var imageBytes = 0L;
+		var pictures = new ReportPictures();
 		foreach (var snapshot in pending)
 		{
 			if (entries.Count >= ReportLimits.MaxEntries)
@@ -29,7 +28,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 
 			try
 			{
-				entries.Add(Entry(snapshot, ref imageBytes));
+				entries.Add(Entry(snapshot, pictures));
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
 			{
@@ -41,7 +40,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 		return new ChangeReport(entries, omitted, mask.Count, warnings, provenance);
 	}
 
-	private ChangeEntry Entry(PendingSnapshot snapshot, ref long imageBytes)
+	private ChangeEntry Entry(PendingSnapshot snapshot, ReportPictures pictures)
 	{
 		var received = Relative(snapshot.ReceivedPath);
 		if (snapshot.Inline is { } inline)
@@ -59,7 +58,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 
 		var bytes = fs.File.ReadAllBytes(snapshot.ReceivedPath);
 		if (SnapshotPath.IsBinary(bytes))
-			return Binary(snapshot, verified, received, bytes, ref imageBytes);
+			return Binary(snapshot, verified, received, bytes, pictures);
 
 		if (!snapshot.IsNew && fs.FileInfo.New(snapshot.VerifiedPath).Length > ReportLimits.MaxTextBytes)
 			return Plain(snapshot, verified, received, "The verified file is too large to show here. Run snap diff locally.");
@@ -109,7 +108,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 	/// A PNG snapshot's pictures: verified, received, and the diff and zoom the test wrote. Each is decoded and encoded again, so
 	/// metadata chunks (<c>tEXt</c>, <c>iTXt</c>, <c>eXIf</c>) and anything appended after the image end do not travel.
 	/// </summary>
-	private ChangeEntry Binary(PendingSnapshot snapshot, string? verified, string received, byte[] receivedBytes, ref long imageBytes)
+	private ChangeEntry Binary(PendingSnapshot snapshot, string? verified, string received, byte[] receivedBytes, ReportPictures budget)
 	{
 		var notes = new List<string>();
 		if (snapshot.Extension != "png")
@@ -124,8 +123,7 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 			return new ChangeEntry(snapshot.Key, snapshot.Extension, snapshot.IsNew, verified, received, [], 0, [], notes);
 		}
 
-		var pictures = new List<ChangeImage>();
-		var used = imageBytes;
+		var shown = new List<ChangeImage>();
 		if (!snapshot.IsNew)
 			Add("verified", fs.File.ReadAllBytes(snapshot.VerifiedPath));
 		Add("received", receivedBytes);
@@ -142,45 +140,9 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 				Add(role, fs.File.ReadAllBytes(file));
 		}
 
-		void Add(string role, byte[] png)
-		{
-			if (png.Length > 4 * ReportLimits.MaxImageBytes)
-			{
-				notes.Add($"The {role} picture is {png.Length / 1024:N0} KiB, too large to re-encode, so it is not shown.");
-				return;
-			}
+		void Add(string role, byte[] png) => budget.Add(role, png, shown, notes);
 
-			byte[] clean;
-			try
-			{
-				clean = Png.Encode(Png.Decode(png));
-			}
-			catch (Exception e) when (e is FormatException or InvalidDataException or IOException)
-			{
-				notes.Add($"The {role} picture is not a PNG this tool can read ({e.Message}), so it is not shown.");
-				return;
-			}
-
-			if (clean.Length > ReportLimits.MaxImageBytes)
-			{
-				notes.Add(
-					$"The {role} picture is {clean.Length / 1024:N0} KiB, over the {ReportLimits.MaxImageBytes / 1024:N0} KiB limit, so it is not shown."
-				);
-				return;
-			}
-
-			if (used + clean.Length > ReportLimits.MaxTotalImageBytes)
-			{
-				notes.Add($"The {role} picture is left out: this report already holds {ReportLimits.MaxTotalImageBytes / (1024 * 1024)} MiB of pictures.");
-				return;
-			}
-
-			used += clean.Length;
-			pictures.Add(new ChangeImage(role, clean));
-		}
-
-		imageBytes = used;
-		return new ChangeEntry(snapshot.Key, snapshot.Extension, snapshot.IsNew, verified, received, [], 0, pictures, notes);
+		return new ChangeEntry(snapshot.Key, snapshot.Extension, snapshot.IsNew, verified, received, [], 0, shown, notes);
 	}
 
 	private string Relative(string path) => SnapshotPath.Relative(fs, root, path);

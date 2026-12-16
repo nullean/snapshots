@@ -1314,3 +1314,11 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **`snap-path` exists so the action can be tested before a release.** `action-test.yml` builds `snap` from the pull request and runs the action against a failing and a clean fixture with `dry-run`; installing the released tool from NuGet is untested until a release has the command.
 - **`create-major-tag.yml` moves `v0` and `v0.<minor>` on a published release,** after `main-green`, as `nullean/assembly-differ` moves its major tag. Before 1.0 a minor release can break, so the minor tag gives a workflow a pin that stays on one minor. A release moves the tags a few minutes before NuGet lists the package, so a run in that window installs the previous tool, which has no `report`; the action's error then names the command, and a re-run works.
 
+## Site comparisons in the report
+
+- **One delivery path.** `ReportDelivery` holds what happens to a built report (write, publish, outputs, the masked values in the log) and `snap report` and `snap journey compare` both call it, so the publishing guards cannot differ between them. The refactor kept `snap report`'s output and tests as they were.
+- **The entry grew labels, not a second type.** `ChangeEntry` takes optional `Details` (masked text shown as is), `BeforeLabel` and `AfterLabel` (`baseline` and `target` for a site comparison), and `Command` (empty says nothing: there is nothing to accept). The renderer and the filter stay one piece of code, and a snapshot entry looks the same as before.
+- **A screenshot is its own entry, a journey its own.** A transcript difference shows the comparison's message, which is already the unexplained differences and the rules that would explain them, so the page and the console agree. Each differing screenshot has its pictures: baseline and target in the two roles side by side, swipe and onion skin use, then the diff and zoom the comparison wrote.
+- **Pictures are read through a view confined to each site's folder.** The received tree is often above the project, so one scope for the root would refuse it; a link that leaves a site's folder is refused instead. They pass the same re-encode and budget (`ReportPictures`) as snapshot pictures.
+- **Not in this change:** a per-step view of a transcript, and `snap journey run` (its received transcripts are covered by `snap report`).
+

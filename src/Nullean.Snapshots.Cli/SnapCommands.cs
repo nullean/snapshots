@@ -78,7 +78,7 @@ internal sealed class SnapCommands
 
 	private static SnapCli Cli(string? root) => new(new FileSystem(), root ?? Directory.GetCurrentDirectory(), Console.Out, Console.Error, Environment());
 
-	private static Dictionary<string, string?> Environment() =>
+	internal static Dictionary<string, string?> Environment() =>
 		System
 			.Environment
 			.GetEnvironmentVariables()
