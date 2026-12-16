@@ -54,7 +54,8 @@ exactly one release label (`pr-labels.yml` enforces it). **Publishing the draft*
 passed; only then are the packages packed and the `release` job pushes them to nuget.org and attaches them to the
 release. A release runs no tests of its own. macOS never runs in `ci.yml` (its runners queue for over an hour and have frozen, which
 would hold `main-green`): its tests and an osx-arm64 AOT compile run in `macos.yml` on pushes to main, and the release
-only packs osx-arm64. Pushing a tag on its own does nothing. In 0.x a `breaking` label bumps the minor version; 1.0 is the
+only packs osx-arm64. The `container-publish` job pushes the native linux binaries as `ghcr.io/nullean/snap` (`0.27.0`, `0.27`, `0`,
+`latest`); the package is public only once someone has set it so in its settings on GitHub, which no workflow can do. Pushing a tag on its own does nothing. In 0.x a `breaking` label bumps the minor version; 1.0 is the
 maintainer's call. See the [releasing](.claude/skills/releasing/SKILL.md) and
 [breaking-changes](.claude/skills/breaking-changes/SKILL.md) skills, and `mise run release` for the current draft.
 

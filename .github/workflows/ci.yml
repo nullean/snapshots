@@ -303,6 +303,90 @@ jobs:
           "$GITHUB_WORKSPACE/build/smoke-cli.sh" "$temp/tool/$snap"
           "$GITHUB_WORKSPACE/build/smoke-cli.sh" dotnet dnx "Nullean.Snapshots.Cli@$root" --add-source "$feed" --yes
 
+  # The native snap on distroless, for the action to run without a .NET SDK or a wait for NuGet. On pushes to main the image is built and
+  # run, never pushed; a release pushes it (container-publish). Pull requests are covered by action-test, which builds the same image.
+  container:
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.aot-pack.result == 'success' }}
+    needs: [aot-pack]
+    runs-on: ubuntu-latest
+    name: Container image
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nupkg-cli-linux-*
+          path: ${{ runner.temp }}/feed
+          merge-multiple: true
+
+      - name: Make the build context
+        run: build/container-context.sh "$RUNNER_TEMP/feed" "$RUNNER_TEMP/context"
+
+      - name: Build and run the image
+        working-directory: ${{ runner.temp }}/context
+        run: |
+          docker build --platform linux/amd64 --tag snap-container:test --load .
+          docker run --rm snap-container:test --version
+          docker image inspect snap-container:test --format 'image size: {{.Size}} bytes'
+
+  # A release pushes the image to ghcr.io/nullean/snap as 0.27.0, 0.27, 0 and latest. One image for both architectures: the Dockerfile
+  # only copies the binary of the architecture it is built for, so nothing is emulated.
+  container-publish:
+    if: github.event_name == 'release'
+    needs: [main-green, aot-pack, zizmor]
+    runs-on: ubuntu-latest
+    name: Publish the container image
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io with the workflow's token
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nupkg-cli-linux-*
+          path: ${{ runner.temp }}/feed
+          merge-multiple: true
+
+      - name: Make the build context
+        run: build/container-context.sh "$RUNNER_TEMP/feed" "$RUNNER_TEMP/context"
+
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Build and push
+        working-directory: ${{ runner.temp }}/context
+        env:
+          VERSION: ${{ github.event.release.tag_name }}
+        run: |
+          image=ghcr.io/nullean/snap
+          tags=(--tag "$image:$VERSION")
+          # 0.27.0 also moves 0.27, 0 and latest; a pre-release (0.28.0-beta.1) is only itself.
+          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+            tags+=(--tag "$image:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" --tag "$image:${BASH_REMATCH[1]}" --tag "$image:latest")
+          fi
+          docker buildx create --name snap --driver docker-container --use
+          docker buildx build --builder snap --platform linux/amd64,linux/arm64 "${tags[@]}" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.description="snap, the Nullean.Snapshots CLI, as a native binary on distroless" \
+            --label org.opencontainers.image.licenses=MIT \
+            --push .
+
   # Publishing to nuget.org: publishing the release-drafter draft releases, and the packages go out only once main-green has
   # seen main's run on the released commit pass. Pushing a tag on its own publishes nothing. A failed run can be re-run:
   # pushing is skipped for packages already there.

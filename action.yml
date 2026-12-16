@@ -53,11 +53,15 @@ inputs:
     required: false
     default: ${{ github.token }}
   version:
-    description: 'The Nullean.Snapshots.Cli version to install, 0.25.0 or later. Defaults to the latest release.'
+    description: 'The snap version to use, 0.27.0 or later for the container (0.26.0 for the tool). Defaults to the version the action itself is at (v0, 0.27.0), else the latest release.'
     required: false
     default: ''
+  image:
+    description: 'The container image of snap. On a Linux runner with Docker the action runs this image, which needs no .NET SDK and no NuGet; if it cannot be pulled, the action installs the dotnet tool instead. Empty always installs the tool.'
+    required: false
+    default: 'ghcr.io/nullean/snap'
   snap-path:
-    description: 'An snap executable to use instead of installing the tool, for a repository that builds it.'
+    description: 'An snap executable to use instead of the image or the tool, for a repository that builds it.'
     required: false
     default: ''
 
@@ -72,26 +76,68 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    # The container first: it is the released native binary on distroless, so there is no .NET SDK to have, no NuGet to wait for after a
+    # release, and nothing to compile. The dotnet tool is the way back, and a report that cannot find either is a warning: a report is an
+    # extra and must not fail the build.
     - name: Find snap
       id: snap
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
         SNAP_PATH: ${{ inputs.snap-path }}
+        IMAGE: ${{ inputs.image }}
+        ACTION_REF: ${{ github.action_ref }}
       run: |
         if [ -n "$SNAP_PATH" ]; then
           echo "path=$SNAP_PATH" >> "$GITHUB_OUTPUT"
           exit 0
         fi
+
+        if [ -n "$IMAGE" ] && [ "$RUNNER_OS" = "Linux" ] && command -v docker >/dev/null 2>&1; then
+          tag="$VERSION"
+          if [ -z "$tag" ] && printf '%s' "$ACTION_REF" | grep -Eq '^v?[0-9]+(\.[0-9]+){0,2}$'; then tag="${ACTION_REF#v}"; fi
+          ref="$IMAGE:${tag:-latest}"
+          case "$IMAGE" in *[:@]*) ref="$IMAGE" ;; esac
+          if docker image inspect "$ref" >/dev/null 2>&1 || docker pull --quiet "$ref" >/dev/null 2>&1; then
+            wrapper="$RUNNER_TEMP/snap-container/snap"
+            mkdir -p "$(dirname "$wrapper")"
+            # The workspace and the runner's temp folder (the event file, GITHUB_OUTPUT, the step summary) are at the same paths inside,
+            # and the files it writes are the runner user's.
+            {
+              printf '#!/usr/bin/env bash\nimage=%q\n' "$ref"
+              cat <<'WRAPPER'
+        env_args=()
+        for name in $(compgen -e); do
+          case "$name" in GITHUB_*|RUNNER_*|CI|ACTIONS_*) env_args+=(-e "$name") ;; esac
+        done
+        exec docker run --rm --user "$(id -u):$(id -g)" \
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" -w "$PWD" \
+          "${env_args[@]}" "$image" "$@"
+        WRAPPER
+            } > "$wrapper"
+            chmod +x "$wrapper"
+            echo "path=$wrapper" >> "$GITHUB_OUTPUT"
+            echo "Using snap from the container $ref"
+            exit 0
+          fi
+          echo "::notice title=Nullean.Snapshots::The image $ref could not be pulled (it may not be public yet); installing the dotnet tool instead."
+        fi
+
         if ! command -v dotnet >/dev/null 2>&1; then
-          echo "::error title=Nullean.Snapshots::dotnet is not installed. Add actions/setup-dotnet before this step, or pass snap-path."
-          exit 1
+          echo "::warning title=Nullean.Snapshots::No report: neither the container image nor dotnet is available. Add actions/setup-dotnet before this step, or pass snap-path."
+          echo "path=" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
         tools="$RUNNER_TEMP/snap-tool"
         if [ -n "$VERSION" ]; then
-          dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools" --version "$VERSION"
+          installed=$(dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools" --version "$VERSION" 2>&1) || installed=failed
         else
-          dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools"
+          installed=$(dotnet tool install Nullean.Snapshots.Cli --tool-path "$tools" 2>&1) || installed=failed
+        fi
+        if [ "$installed" = "failed" ] || [ ! -x "$tools/snap" ]; then
+          echo "::warning title=Nullean.Snapshots::No report: the snap tool could not be installed (a release takes a few minutes to appear on NuGet)."
+          echo "path=" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
         echo "path=$tools/snap" >> "$GITHUB_OUTPUT"
 
@@ -111,6 +157,10 @@ runs:
         MODE: ${{ inputs.mode }}
         DATA: ${{ inputs.data }}
       run: |
+        if [ -z "$SNAP" ]; then
+          echo "No report was built: snap is not available (see the warning above)."
+          exit 0
+        fi
         case "$MODE" in
           report)
             args=(report --root "$ROOT")

@@ -121,8 +121,10 @@ nothing is built or published when nothing differs. The same guards apply, since
 
 ### As a GitHub Action
 
-The same step is an action in this repository. It installs `snap` as a dotnet tool (so the job needs a .NET SDK, which GitHub's runners have),
-reads the received snapshots the test step left in the workspace, and publishes the report:
+The same step is an action in this repository. On a Linux runner with Docker it runs `snap` from the container image `ghcr.io/nullean/snap` (the
+native binary on distroless, so no .NET SDK and no wait for NuGet after a release); anywhere else, or when the image cannot be pulled, it installs
+the dotnet tool. It reads the received snapshots the test step left in the workspace, and publishes the report. If neither can be had it prints a
+warning and builds no report: a report never fails the build.
 
 ```yaml
 permissions:
@@ -146,8 +148,9 @@ steps:
 | `publish` | `true` | `false` only writes `html`. |
 | `dry-run` | `false` | Say what would be published and publish nothing. |
 | `token` | `github.token` | Needs `pull-requests: write`. |
-| `version` | latest | The `Nullean.Snapshots.Cli` version, 0.25.0 or later. |
-| `snap-path` | | An existing `snap` to use instead of installing one. |
+| `version` | the action's own version | The `snap` version: an image tag (`0.27.0`, `0.27`, `0`) or a tool version. For `@v0` it is `0`, for a commit it is the latest. |
+| `image` | `ghcr.io/nullean/snap` | The container image. Empty always installs the dotnet tool. |
+| `snap-path` | | An existing `snap` to use instead of the image or the tool. |
 | `data` | | Write the report as data here (`mode: report`), or the data file to publish (`mode: publish-data`). See [pull requests from forks](#pull-requests-from-forks). |
 | `mode` | `report` | `publish-data` publishes a fork's data from a `workflow_run` workflow. |
 
