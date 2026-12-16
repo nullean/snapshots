@@ -469,6 +469,31 @@ public partial class ReportTests : IDisposable
 	}
 
 	[Test]
+	public async Task ThePageNamesThePullRequestsHeadCommitAndNotTheMergeCommit()
+	{
+		Text("Table", "a\n", "b\n");
+		_env["GITHUB_EVENT_NAME"] = "pull_request";
+		_env["GITHUB_EVENT_PATH"] = "/event.json";
+		_env["GITHUB_SHA"] = "aaaaaaaaaaaaaaaa";
+		_fs.AddFile("/event.json", new("""{"pull_request":{"number":3,"head":{"sha":"bbbbbbbbbbbbbbbb","ref":"x"}}}"""));
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("bbbbbbbbbbbb").And.NotContain("aaaaaaaaaaaa");
+	}
+
+	[Test]
+	public async Task APushNamesTheCommitTheJobRanFor()
+	{
+		Text("Table", "a\n", "b\n");
+		_env["GITHUB_SHA"] = "cccccccccccccccc";
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("cccccccccccc");
+	}
+
+	[Test]
 	public async Task WithoutAGitHubEnvironmentPathsAreNotLinked()
 	{
 		Text("Table", "a\n", "b\n");

@@ -67,7 +67,10 @@ internal sealed class ReportDelivery(
 		env.TryGetValue("GITHUB_SERVER_URL", out var server);
 		env.TryGetValue("GITHUB_REPOSITORY", out var repository);
 		env.TryGetValue("GITHUB_RUN_ID", out var run);
-		env.TryGetValue("GITHUB_SHA", out var commit);
+		// GITHUB_SHA of a pull request job is the merge commit; the page names the head commit, which is what the reviewer sees on the pull request.
+		var commit = PullRequestArtifact.ReadClaim(fileSystem, env).HeadSha;
+		if (commit is null)
+			env.TryGetValue("GITHUB_SHA", out commit);
 		var runUrl = server is { Length: > 0 } && repository is { Length: > 0 } && run is { Length: > 0 } ? $"{server}/{repository}/actions/runs/{run}" : null;
 		return new ReportProvenance(commit, runUrl, ToolVersion(), BlobLinks.ForJob(fileSystem, env, root));
 	}
