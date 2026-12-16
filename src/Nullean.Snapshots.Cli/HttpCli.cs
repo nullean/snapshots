@@ -188,9 +188,18 @@ internal sealed class HttpCli(
 		string? junit = null,
 		bool? githubActions = null,
 		string? project = null,
-		IReadOnlyList<string>? denyPattern = null
+		IReadOnlyList<string>? denyPattern = null,
+		SiteReportOptions? page = null
 	)
 	{
+		SiteReportSession? session = null;
+		if (page is not null)
+		{
+			session = SiteReportSession.Open(page, fileSystem, _root, output, error, out var usage);
+			if (session is null)
+				return usage;
+		}
+
 		if (patterns.Count == 0)
 		{
 			error.WriteLine("Error: name the .http files to compare: files or globs such as 'http/**/*.http'.");
@@ -308,6 +317,20 @@ internal sealed class HttpCli(
 
 			report.Add([HttpChecks.Compare(display, file, result, System.Diagnostics.Stopwatch.GetElapsedTime(started))]);
 
+			if (!result.Passed)
+				session?.Add(
+					new SiteJourneyResult(
+						display,
+						result.FailureMessage,
+						result.BaselinePath,
+						result.TargetPath ?? string.Empty,
+						[],
+						string.Empty,
+						string.Empty,
+						"responses",
+						"http"
+					)
+				);
 			if (result.Recorded.Count > 0)
 				output.WriteLine(
 					$"Recorded {result.Recorded.Count} rule(s) for {display} in {fileSystem.Path.GetRelativePath(_root, RulesFile(record, file)!).Replace('\\', '/')}."
@@ -322,7 +345,11 @@ internal sealed class HttpCli(
 			}
 		}
 
-		return report.Finish(exit, targetUri!.ToString());
+		var finished = report.Finish(exit, targetUri!.ToString());
+		if (session is null)
+			return finished;
+		var delivered = await session.FinishAsync(cancellationToken).ConfigureAwait(false);
+		return finished == ExitCode.Ok ? delivered : finished;
 	}
 
 	/// <summary>
@@ -731,6 +758,11 @@ internal sealed class HttpCommands
 	/// <param name="junit">Write a JUnit XML report here: one test case per file, failed when a difference is not expected. A report that cannot be written ends the run with exit code 3.</param>
 	/// <param name="project">The folder that holds .snapshots/, relative to the root, for .http files with no *.csproj above them. Without it the folder is the nearest one above each file that holds a *.csproj.</param>
 	/// <param name="denyPattern">Regular expression no response body may match (repeatable), checked on every response in the run after its own @expect lines: 'at .*\.cs:line \d+'. A match fails the request, naming the pattern and never quoting the body.</param>
+	/// <param name="html">Write a self-contained HTML page of the differences to this file: each .http file whose responses differ in a way no rule explains, with the message above and the rules that would explain it. Nothing is written when nothing differs. Credentials are masked.</param>
+	/// <param name="prArtifact">Publish that page to the pull request this job runs for (GitHub Actions, GITHUB_TOKEN with pull-requests: write). Nothing is published when nothing differs, and a publish GitHub refuses is a warning, not a failure.</param>
+	/// <param name="prArtifactName">The pull request artifact's name: a new push adds a version to it. Give it a name of its own when a journey comparison publishes too.</param>
+	/// <param name="redact">A regular expression for values to mask in the page, on top of the credentials it masks by itself.</param>
+	/// <param name="dryRun">With --pr-artifact: say what would be published, and publish nothing.</param>
 	/// <param name="githubActions">Print GitHub Actions annotations (::error on the .http file, ::warning at a stale rule's own line) and append a step summary to $GITHUB_STEP_SUMMARY. On by default when GITHUB_ACTIONS is true; --no-github-actions turns it off.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
@@ -753,7 +785,12 @@ internal sealed class HttpCommands
 		string? junit = null,
 		bool? githubActions = null,
 		string? project = null,
-		string[]? denyPattern = null
+		string[]? denyPattern = null,
+		string? html = null,
+		bool prArtifact = false,
+		string prArtifactName = "site-compare",
+		string[]? redact = null,
+		bool dryRun = false
 	)
 	{
 		var cli = new HttpCli(
@@ -764,6 +801,9 @@ internal sealed class HttpCommands
 			HttpFileSnapshot.RunFileAsync,
 			Environment.GetEnvironmentVariable
 		);
+		var page = html is not null || prArtifact || dryRun
+			? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, false, redact, SnapCommands.Environment())
+			: null;
 		return await cli.CompareAsync(
 			files,
 			baseline,
@@ -785,7 +825,8 @@ internal sealed class HttpCommands
 			junit,
 			githubActions,
 			project,
-			denyPattern
+			denyPattern,
+			page
 		).ConfigureAwait(false);
 	}
 

@@ -255,6 +255,11 @@ When nothing differs nothing is written or published, and the exit code is the c
 snap http compare 'tests/Shop.Tests/http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
 ```
 
+`--html`, `--pr-artifact`, `--pr-artifact-name`, `--redact` and `--dry-run` work here as for `snap journey compare`: the page has a section for each
+`.http` file whose responses differ in a way no rule explains, with the message and the rules that would explain it. Pictures do not apply. Nothing is
+written or published when nothing differs. `snap http run` and `snap process run` write received files like a test does, so `snap report` shows
+those; they need no options of their own.
+
 Each site's URL is `{{host}}` for its run (`--host-variable` names another), `--baseline-env` and `--target-env` pick an
 environment of `http-client.env.json` per site, and each site's origin is written as `{origin}` wherever it appears in a
 transcript. Both runs are written as [shapes](../formats/http.md#shapes-properties-without-values), so only properties
