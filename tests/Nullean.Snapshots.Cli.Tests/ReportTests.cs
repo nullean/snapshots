@@ -108,7 +108,7 @@ public partial class ReportTests : IDisposable
 
 		(await Cli().ReportAsync("report.html", images: true, redact: ["acme-[0-9]{4}"])).Should().Be(ExitCode.Ok);
 
-		Page().Should().NotContain("acme-1234").And.Contain("id ***");
+		Page().Should().NotContain("acme-1234").And.Contain("id <mark>***</mark>");
 	}
 
 	[Test]
