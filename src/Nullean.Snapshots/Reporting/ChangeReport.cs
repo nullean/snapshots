@@ -40,6 +40,8 @@ internal sealed record ChangeImage(string Role, byte[] Png);
 /// <param name="AfterLabel">What the second side is called: <c>received</c> for a snapshot, <c>target</c> for a site comparison.</param>
 /// <param name="Command">What to run next. <see langword="null"/> is <c>snap accept {Key}</c>; an empty string says nothing.</param>
 /// <param name="KindName">The kind badge, when the extension does not say it.</param>
+/// <param name="Summary">One line above the differences, already masked: the version change a public API change asks for.</param>
+/// <param name="Differences">What a format that understands the file says differs, one line each, already masked: <c>$.items[2].name   expected "a"   actual "b"</c>.</param>
 internal sealed record ChangeEntry(
 	string Key,
 	string Extension,
@@ -54,7 +56,9 @@ internal sealed record ChangeEntry(
 	string BeforeLabel = "verified",
 	string AfterLabel = "received",
 	string? Command = null,
-	string? KindName = null
+	string? KindName = null,
+	string? Summary = null,
+	IReadOnlyList<string>? Differences = null
 )
 {
 	/// <summary>The kind of snapshot, from its extension, for the page's filter and badge.</summary>
@@ -125,6 +129,9 @@ internal sealed record ChangeReport(
 			Add(entry.AfterLabel);
 			Add(entry.Command ?? string.Empty);
 			Add(entry.Kind);
+			Add(entry.Summary ?? string.Empty);
+			foreach (var difference in entry.Differences ?? [])
+				Add(difference);
 		}
 
 		foreach (var key in OmittedKeys)

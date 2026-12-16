@@ -1334,3 +1334,11 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **`--data` is on the site comparisons too,** through the same session, so a fork's comparison hands over data the same way.
 - **Unverified live:** that `GET /commits/{sha}/pulls` lists a fork's pull request for its head commit, and that the `workflow_run` token may write the artifact. The first is documented GitHub behaviour and the second follows from the token's permissions; neither has been run against the service.
 
+## The report's views: tables, verdict, side by side
+
+- **The formats do the work.** The CLI references the JSON, YAML and public API packages and calls their `Compare` on the masked texts, then shows the lines of `SnapshotComparison.Differences` and its `Summary`. It does not reimplement a tree differ or an API verdict, so the page and the failing test say the same thing. A native AOT publish with the three added is free of trim and AOT warnings (checked, binary 14 MB); SharpYaml and `Nullean.PublicApi.Diff` are the cost in size.
+- **A table is two columns cut at the first run of two spaces.** The formats print `path   expected ... actual ...` and `Where  what [verdict]`; the table is that line, split. A line without the gap is a row with one cell, never dropped.
+- **Side by side is a second rendering of the same hunks,** hidden by CSS until the script's button asks for it, so a page without script, or a viewer that blocks it, shows the unified diff. It doubles the diff text, which the 400-line cap bounds.
+- **Masked twice on purpose.** The texts are masked before the format compares them, so a secret never reaches the table through a parsed value, and each line is masked again after, because a value can be cut or joined by the format's own rendering.
+- **Dark only, in the site's palette,** with `data-theme=light` as the one way back. A report is opened on a pull request next to a dark or a light GitHub, and the system theme says nothing about which; the palette of the docs site is the one the project looks like. No web font: the page loads nothing, so it names JetBrains Mono and Space Grotesk and falls back to the system's.
+

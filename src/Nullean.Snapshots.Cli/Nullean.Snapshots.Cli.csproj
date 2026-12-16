@@ -47,6 +47,10 @@
     <ProjectReference Include="../Nullean.Snapshots.Browser.Console/Nullean.Snapshots.Browser.Console.csproj" />
     <!-- For 'snap http run' only, the one command that sends HTTP requests (DECISIONS.md, "HTTP"). -->
     <ProjectReference Include="../Nullean.Snapshots.Http/Nullean.Snapshots.Http.csproj" />
+    <!-- For 'snap report' only: the tree differences of JSON and YAML snapshots and the verdict of a public API change, which the formats work out. -->
+    <ProjectReference Include="../Nullean.Snapshots.Json/Nullean.Snapshots.Json.csproj" />
+    <ProjectReference Include="../Nullean.Snapshots.Yaml/Nullean.Snapshots.Yaml.csproj" />
+    <ProjectReference Include="../Nullean.Snapshots.PublicApi/Nullean.Snapshots.PublicApi.csproj" />
   </ItemGroup>
 
   <ItemGroup>
