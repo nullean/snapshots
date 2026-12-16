@@ -40,7 +40,7 @@ internal sealed class DataPublisher(
 
 		var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(root, file));
 		if (!fileSystem.File.Exists(path))
-			return Refuse(delivery, $"there is no data file '{file}': the pull request's run found nothing that differs, or did not upload it");
+			return await NothingToPublishAsync(delivery, run, file, name, dryRun, cancel).ConfigureAwait(false);
 		if (fileSystem.FileInfo.New(path).Length > ReportData.MaxBytes)
 			return Refuse(delivery, $"'{file}' is larger than {ReportData.MaxBytes / (1024 * 1024)} MiB");
 
@@ -84,6 +84,39 @@ internal sealed class DataPublisher(
 
 		var target = new PullRequestTarget(run.Repository, number.Value, run.HeadSha, run.ApiUrl);
 		return await delivery.DeliverAsync(report, mask, html, true, name, dryRun, "changed snapshot(s)", target, cancel: cancel).ConfigureAwait(false);
+	}
+
+	/// <summary>
+	/// No data file means the run found nothing that differs (or did not upload it). Either way an earlier report of the pull request is out
+	/// of date, so it is removed, on the same pull request the data would have been published to.
+	/// </summary>
+	private async Task<int> NothingToPublishAsync(
+		ReportDelivery delivery,
+		WorkflowRunTarget run,
+		string file,
+		string name,
+		bool dryRun,
+		CancellationToken cancel
+	)
+	{
+		output.WriteLine($"There is no data file '{file}': the run found nothing that differs, so nothing is published.");
+		var number = run.Number;
+		if (number is null && env.TryGetValue("GITHUB_TOKEN", out var token) && !string.IsNullOrWhiteSpace(token))
+		{
+			using var http = new HttpClient(httpHandler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+			number = (await PullRequestArtifact.FindPullRequestAsync(http, run, token, cancel).ConfigureAwait(false)).Number;
+		}
+
+		if (number is not null)
+			await delivery.RetractAsync(
+				true,
+				name,
+				dryRun,
+				new PullRequestTarget(run.Repository, number.Value, run.HeadSha, run.ApiUrl),
+				cancel
+			).ConfigureAwait(false);
+		delivery.WriteOutputs(0, false);
+		return ExitCode.Ok;
 	}
 
 	private static int Refuse(ReportDelivery delivery, string reason)

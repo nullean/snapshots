@@ -115,6 +115,7 @@ internal sealed class SnapCli(
 			return code;
 		if (report is null)
 		{
+			await delivery.RetractAsync(prArtifact, prArtifactName, dryRun, cancel: cancel).ConfigureAwait(false);
 			delivery.WriteOutputs(0, false);
 			return ExitCode.Ok;
 		}

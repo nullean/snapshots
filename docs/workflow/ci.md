@@ -97,6 +97,10 @@ steps:
 - **Only when something differs.** With no pending snapshot nothing is published and no request is made: a green run adds no "no changes" page.
   Each version is tied to the head commit, and the pull request's list shows the versions of the current head, so a fix that makes the tests pass
   stops showing the old report.
+- **A run that finds nothing removes the earlier report.** An old version stays on the pull request, marked *Outdated*, after a push that fixes
+  the tests. When a run with `--pr-artifact` (or the action) finds nothing that differs, it deletes the artifact it published under that name,
+  as long as the pull request is open and still at that commit. Nothing is said when there was none. A `workflow_run` job does the same when
+  the run uploaded no data file. This needs the same `pull-requests: write` as publishing, and `--dry-run` only says what it would remove.
 - **One name per report.** The artifact is `snapshots` unless `--pr-artifact-name` says otherwise, and publishing again under a name saves a new
   version of it. Give each leg of a matrix its own name (`--pr-artifact-name "snapshots-${{ matrix.os }}"`).
 - **A refusal is a warning, never a failure.** No token, a token without `pull-requests: write`, a repository without the preview, GitHub not

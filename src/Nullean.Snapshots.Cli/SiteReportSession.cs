@@ -76,6 +76,7 @@ internal sealed class SiteReportSession
 		if (_results.Count == 0)
 		{
 			_output.WriteLine("No differences: no report written.");
+			await _delivery.RetractAsync(_options.PrArtifact, _options.PrArtifactName, _options.DryRun, cancel: cancel).ConfigureAwait(false);
 			_delivery.WriteOutputs(0, false);
 			return ExitCode.Ok;
 		}

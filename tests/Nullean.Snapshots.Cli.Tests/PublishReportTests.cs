@@ -105,14 +105,75 @@ public class PublishReportTests : IDisposable
 	}
 
 	[Test]
-	public async Task WithNothingPendingNothingIsPublishedAndNoRequestIsMade()
+	public async Task WithNothingPendingNothingIsPublished()
 	{
 		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
 
 		(await Publish()).Should().Be(ExitCode.Ok);
 
-		_http.Requests.Should().BeEmpty("a clean run is not news");
+		_http.Requests.Should().NotContain(r => r.Method == "PUT", "a clean run is not news");
 		_out.ToString().Should().Contain("No pending snapshots: no report written.");
+	}
+
+	[Test]
+	public async Task WithNothingPendingAnEarlierArtifactOfTheSameNameIsRemoved()
+	{
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+
+		(await Publish("snapshots linux")).Should().Be(ExitCode.Ok);
+
+		_http
+			.Requests
+			.Select(r => $"{r.Method} {r.Url}")
+			.Should()
+			.Equal("GET https://api.github.com/repos/acme/shop/pulls/7", "DELETE https://api.github.com/repos/acme/shop/pulls/7/artifacts/snapshots%20linux");
+		_out.ToString().Should().Contain("Removed the earlier pull request artifact 'snapshots linux'");
+	}
+
+	[Test]
+	public async Task NothingIsSaidWhenThereWasNoEarlierArtifact()
+	{
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+		_http.DeleteStatus = HttpStatusCode.NotFound;
+
+		(await Publish()).Should().Be(ExitCode.Ok);
+
+		_http.Requests.Should().Contain(r => r.Method == "DELETE");
+		(_out.ToString() + _err).Should().NotContain("Removed").And.NotContain("not removed");
+	}
+
+	[Test]
+	public async Task AnEarlierArtifactIsLeftWhenThePullRequestMovedOn()
+	{
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+		_http.Pull = ("open", new string('f', 40));
+
+		await Publish();
+
+		_http.Requests.Should().NotContain(r => r.Method == "DELETE", "the run for the new commit decides");
+	}
+
+	[Test]
+	public async Task AnEarlierArtifactIsLeftWithoutATokenAndOnADryRun()
+	{
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+		await Publish(dryRun: true);
+		_env.Remove("GITHUB_TOKEN");
+		await Publish();
+
+		_http.Requests.Should().BeEmpty();
+		_out.ToString().Should().Contain("Dry run: would remove an earlier 'snapshots'");
+	}
+
+	[Test]
+	public async Task AReportWithoutThePublishFlagNeverRemovesAnything()
+	{
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
+
+		_out.ToString().Should().Contain("No pending snapshots");
+		_http.Requests.Should().BeEmpty();
 	}
 
 	[Test]
@@ -388,6 +449,8 @@ public class PublishReportTests : IDisposable
 
 		public HttpStatusCode PutStatus { get; set; } = HttpStatusCode.Created;
 
+		public HttpStatusCode DeleteStatus { get; set; } = HttpStatusCode.NoContent;
+
 		public string PutBody { get; set; } = "{}";
 
 		public Exception? Throw { get; set; }
@@ -406,7 +469,7 @@ public class PublishReportTests : IDisposable
 			);
 			return request.Method == HttpMethod.Get
 				? Json(HttpStatusCode.OK, $$$"""{"state":"{{{Pull.state}}}","head":{"sha":"{{{Pull.sha}}}"}}""")
-				: Json(PutStatus, PutBody);
+				: request.Method == HttpMethod.Delete ? Json(DeleteStatus, "{}") : Json(PutStatus, PutBody);
 		}
 
 		private static HttpResponseMessage Json(HttpStatusCode status, string body) =>

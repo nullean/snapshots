@@ -247,15 +247,17 @@ public class PublishDataTests : IDisposable
 	}
 
 	[Test]
-	public async Task AMissingDataFileIsAWarningAndExitZero()
+	public async Task AMissingDataFileMeansNothingDifferedAndRemovesTheEarlierReport()
 	{
 		await Trusted("{}");
 		_fs.File.Delete(P("data.json"));
 		_out.GetStringBuilder().Clear();
+		_http.Requests.Clear();
 
 		(await new SnapCli(_fs, Root, _out, _err, _env, _http).PublishDataAsync("data.json", "snapshots", null, null, false)).Should().Be(ExitCode.Ok);
 
-		Warnings.Should().Contain("there is no data file 'data.json'");
+		_out.ToString().Should().Contain("no data file 'data.json'");
+		_http.Requests.Select(r => $"{r.Method} {r.Url}").Should().Contain("DELETE https://api.github.com/repos/acme/shop/pulls/7/artifacts/snapshots");
 	}
 
 	[Test]
