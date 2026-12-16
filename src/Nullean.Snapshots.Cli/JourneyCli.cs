@@ -5,21 +5,8 @@ using Nullean.Cdp.Journeys;
 using Nullean.Snapshots.Browser;
 using Nullean.Snapshots.Browser.Console;
 using Nullean.Snapshots.Differences;
-using Nullean.Snapshots.Reporting;
 
 namespace Nullean.Snapshots.Cli;
-
-/// <summary>What <c>snap journey compare</c> does with a page of the differences: where it goes, and what it must not show.</summary>
-internal sealed record SiteReportOptions(
-	string? Html,
-	bool PrArtifact,
-	string PrArtifactName,
-	bool DryRun,
-	bool Images,
-	IReadOnlyList<string>? Redact,
-	IReadOnlyDictionary<string, string?> Environment,
-	HttpMessageHandler? HttpHandler = null
-);
 
 /// <summary>
 /// <c>snap journey run</c>: runs journeys and compares their transcripts with the verified snapshots, as a test would.
@@ -188,21 +175,12 @@ internal sealed class JourneyCli(
 			return ExitCode.Usage;
 		}
 
-		var delivery = report is null ? null : new ReportDelivery(fileSystem, _root, output, error, report.Environment, report.HttpHandler);
-		SecretMask? mask = null;
+		SiteReportSession? page = null;
 		if (report is not null)
 		{
-			if (delivery!.CheckOptions(report.Html, report.PrArtifact, report.PrArtifactName, report.DryRun) is { } usage)
+			page = SiteReportSession.Open(report, fileSystem, _root, output, error, out var usage);
+			if (page is null)
 				return usage;
-			try
-			{
-				mask = new SecretMask(report.Redact, report.Environment);
-			}
-			catch (ArgumentException e)
-			{
-				error.WriteLine("Error: " + e.Message);
-				return ExitCode.Usage;
-			}
 		}
 
 		var (files, missing) = Expand(patterns);
@@ -291,7 +269,6 @@ internal sealed class JourneyCli(
 		// Pass two: the target, compared with what pass one wrote.
 		var usageErrors = 0;
 		var screenshots = new List<(JourneyRunFile File, IReadOnlyList<ImageDifference> Pictures)>();
-		var siteResults = new List<SiteJourneyResult>();
 
 		SnapshotResult CompareOne(JourneyRunFile f, JourneyTranscript recorded)
 		{
@@ -328,19 +305,19 @@ internal sealed class JourneyCli(
 					}
 				}
 
-				if (report is not null && (!result.Passed || differing.Count > 0))
+				if (page is not null && (!result.Passed || differing.Count > 0))
 				{
-					var entry = new SiteJourneyResult(
-						f.Id,
-						result.Passed ? null : result.FailureMessage,
-						result.BaselinePath,
-						result.TargetPath ?? string.Empty,
-						differing,
-						baselineShots,
-						targetShots
+					page.Add(
+						new SiteJourneyResult(
+							f.Id,
+							result.Passed ? null : result.FailureMessage,
+							result.BaselinePath,
+							result.TargetPath ?? string.Empty,
+							differing,
+							baselineShots,
+							targetShots
+						)
 					);
-					lock (siteResults)
-						siteResults.Add(entry);
 				}
 
 				return new SnapshotResult(passed, message, string.Empty, result.BaselinePath, result.TargetPath ?? string.Empty);
@@ -388,28 +365,9 @@ internal sealed class JourneyCli(
 		if (screenshots.Count > 0)
 			ReportScreenshots(screenshots, imageDiff == "fail", interactive);
 		var code = usageErrors > 0 ? Math.Max(exit, ExitCode.Usage) : exit;
-		if (report is null)
+		if (page is null)
 			return code;
-
-		// Nothing to show means nothing is written or published: a page that says "no differences" is noise on a pull request.
-		if (siteResults.Count == 0)
-		{
-			output.WriteLine("No differences: no report written.");
-			delivery!.WriteOutputs(0, false);
-			return code;
-		}
-
-		var built = new SiteReportBuilder(fileSystem, _root, mask!, report.Images).Build(siteResults, delivery!.Provenance());
-		var delivered = await delivery.DeliverAsync(
-			built,
-			mask!,
-			report.Html,
-			report.PrArtifact,
-			report.PrArtifactName,
-			report.DryRun,
-			"difference(s)",
-			cancellationToken
-		).ConfigureAwait(false);
+		var delivered = await page.FinishAsync(cancellationToken).ConfigureAwait(false);
 		return code == ExitCode.Ok ? delivered : code;
 	}
 

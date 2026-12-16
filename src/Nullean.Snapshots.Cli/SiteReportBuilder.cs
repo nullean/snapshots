@@ -13,6 +13,8 @@ namespace Nullean.Snapshots.Cli;
 /// <param name="Pictures">Screenshots that differ between the sites.</param>
 /// <param name="BaselineDirectory">The baseline's screenshots.</param>
 /// <param name="TargetDirectory">The target's screenshots.</param>
+/// <param name="Extension">The extension of the transcript: <c>journey</c>, or <c>responses</c> for an <c>.http</c> file.</param>
+/// <param name="KindName">The badge on the page.</param>
 internal sealed record SiteJourneyResult(
 	string Id,
 	string? Failure,
@@ -20,7 +22,9 @@ internal sealed record SiteJourneyResult(
 	string TargetPath,
 	IReadOnlyList<ImageDifference> Pictures,
 	string BaselineDirectory,
-	string TargetDirectory
+	string TargetDirectory,
+	string Extension = "journey",
+	string KindName = "site"
 );
 
 /// <summary>
@@ -81,7 +85,7 @@ internal sealed class SiteReportBuilder(IFileSystem fs, string root, SecretMask 
 
 		return new ChangeEntry(
 			result.Id,
-			"journey",
+			result.Extension,
 			false,
 			result.BaselinePath.Length > 0 ? Relative(result.BaselinePath) : null,
 			result.TargetPath.Length > 0 ? Relative(result.TargetPath) : "(not written)",
@@ -93,7 +97,7 @@ internal sealed class SiteReportBuilder(IFileSystem fs, string root, SecretMask 
 			"baseline",
 			"target",
 			"",
-			"site"
+			result.KindName
 		);
 	}
 

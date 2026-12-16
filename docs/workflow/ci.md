@@ -110,8 +110,8 @@ steps:
 
 ### Site comparisons
 
-`snap journey compare` takes the same options: `--html <file>`, `--pr-artifact` (the artifact is named `site-compare`), `--pr-artifact-name`,
-`--redact`, `--no-images` and `--dry-run`. Its page shows the journeys that differ with the rules that would explain them, and each screenshot
+`snap journey compare` and `snap http compare` take the same options: `--html <file>`, `--pr-artifact` (the artifact is named `site-compare`), `--pr-artifact-name`,
+`--redact`, `--dry-run` and, for journeys, `--no-images`. Give the two commands different names when one job runs both. Its page shows the journeys that differ with the rules that would explain them, and each screenshot
 that differs beside the other site's, with the diff and the zoom. It is built even when the comparison fails, which is when it is wanted, and
 nothing is built or published when nothing differs. The same guards apply, since both commands share the publishing code.
 

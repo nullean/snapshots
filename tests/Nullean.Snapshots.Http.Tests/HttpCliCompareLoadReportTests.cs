@@ -61,7 +61,7 @@ public class HttpCliCompareLoadReportTests
 
 		public string RulesFile => P.Fs.Path.Combine(P.Project.Directory, "http", "shop.differences");
 
-		public Task<int> Invoke(string? junit = null, bool? githubActions = null) =>
+		public Task<int> Invoke(string? junit = null, bool? githubActions = null, SiteReportOptions? page = null) =>
 			new HttpCli(
 				P.Fs,
 				P.Project.Directory,
@@ -71,7 +71,15 @@ public class HttpCliCompareLoadReportTests
 					new HttpTranscript(file, Catalog(options.Variables["host"].Contains("preview", StringComparison.Ordinal)), null)
 				),
 				k => Env.GetValueOrDefault(k)
-			).CompareAsync(["http/shop.http"], "http://prod.test/", "http://preview.test/", CancellationToken.None, junit: junit, githubActions: githubActions);
+			).CompareAsync(
+				["http/shop.http"],
+				"http://prod.test/",
+				"http://preview.test/",
+				CancellationToken.None,
+				junit: junit,
+				githubActions: githubActions,
+				page: page
+			);
 	}
 
 	[Test]
@@ -204,5 +212,35 @@ public class HttpCliCompareLoadReportTests
 		run.Report().Attribute("tests")!.Value.Should().Be("1");
 		run.Annotations.Should().BeEmpty();
 		run.P.Fs.File.ReadAllText(run.Summary).Should().Contain("shed");
+	}
+
+	[Test]
+	public async Task ADifferenceNoRuleExplainsIsOnThePageAndAnExplainedOneIsNot()
+	{
+		var failing = new CompareRun(null);
+		var options = new SiteReportOptions("report.html", false, "site-compare", false, false, null, new Dictionary<string, string?>());
+
+		(await failing.Invoke(page: options)).Should().Be(1);
+
+		var page = failing.P.Fs.File.ReadAllText(failing.P.Fs.Path.Combine(failing.P.Project.Directory, "report.html"));
+		page.Should().Contain("data-kind=\"http\"").And.Contain("added body $.items[*].badge").And.Contain("<span class=\"key\">http/shop.http</span>");
+
+		var explained = new CompareRun("## *catalog\nadded body $.items[*].badge\n");
+
+		(await explained.Invoke(page: options)).Should().Be(0);
+
+		explained.P.Fs.File.Exists(explained.P.Fs.Path.Combine(explained.P.Project.Directory, "report.html")).Should().BeFalse();
+		explained.Output.Should().Contain("No differences: no report written.");
+	}
+
+	[Test]
+	public async Task ADryRunWithoutPrArtifactIsAUsageErrorBeforeAnythingRuns()
+	{
+		var run = new CompareRun(null);
+		var options = new SiteReportOptions("r.html", false, "site-compare", true, false, null, new Dictionary<string, string?>());
+
+		(await run.Invoke(page: options)).Should().Be(ExitCode.Usage);
+
+		run.Err.ToString().Should().Contain("--dry-run goes with --pr-artifact");
 	}
 }
