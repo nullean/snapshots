@@ -5,8 +5,21 @@ using Nullean.Cdp.Journeys;
 using Nullean.Snapshots.Browser;
 using Nullean.Snapshots.Browser.Console;
 using Nullean.Snapshots.Differences;
+using Nullean.Snapshots.Reporting;
 
 namespace Nullean.Snapshots.Cli;
+
+/// <summary>What <c>snap journey compare</c> does with a page of the differences: where it goes, and what it must not show.</summary>
+internal sealed record SiteReportOptions(
+	string? Html,
+	bool PrArtifact,
+	string PrArtifactName,
+	bool DryRun,
+	bool Images,
+	IReadOnlyList<string>? Redact,
+	IReadOnlyDictionary<string, string?> Environment,
+	HttpMessageHandler? HttpHandler = null
+);
 
 /// <summary>
 /// <c>snap journey run</c>: runs journeys and compares their transcripts with the verified snapshots, as a test would.
@@ -153,7 +166,8 @@ internal sealed class JourneyCli(
 		string? record = null,
 		string? prune = null,
 		JourneyRunArgs? more = null,
-		string imageDiff = "report"
+		string imageDiff = "report",
+		SiteReportOptions? report = null
 	)
 	{
 		if (patterns.Count == 0)
@@ -172,6 +186,23 @@ internal sealed class JourneyCli(
 		{
 			error.WriteLine(problem);
 			return ExitCode.Usage;
+		}
+
+		var delivery = report is null ? null : new ReportDelivery(fileSystem, _root, output, error, report.Environment, report.HttpHandler);
+		SecretMask? mask = null;
+		if (report is not null)
+		{
+			if (delivery!.CheckOptions(report.Html, report.PrArtifact, report.PrArtifactName, report.DryRun) is { } usage)
+				return usage;
+			try
+			{
+				mask = new SecretMask(report.Redact, report.Environment);
+			}
+			catch (ArgumentException e)
+			{
+				error.WriteLine("Error: " + e.Message);
+				return ExitCode.Usage;
+			}
 		}
 
 		var (files, missing) = Expand(patterns);
@@ -260,6 +291,7 @@ internal sealed class JourneyCli(
 		// Pass two: the target, compared with what pass one wrote.
 		var usageErrors = 0;
 		var screenshots = new List<(JourneyRunFile File, IReadOnlyList<ImageDifference> Pictures)>();
+		var siteResults = new List<SiteJourneyResult>();
 
 		SnapshotResult CompareOne(JourneyRunFile f, JourneyTranscript recorded)
 		{
@@ -278,15 +310,12 @@ internal sealed class JourneyCli(
 					);
 				var passed = result.Passed;
 				var message = result.FailureMessage;
-				if (
-					imageDiff != "off" && artifacts is null &&
-					SiteImages.Compare(
-						fileSystem,
-						engine.SiteArtifactsDirectory(f.Path, "baseline", clean: false),
-						engine.SiteArtifactsDirectory(f.Path, "target", clean: false)
-					) is { Count: > 0 } pictures
-				)
+				IReadOnlyList<ImageDifference> differing = [];
+				var baselineShots = engine.SiteArtifactsDirectory(f.Path, "baseline", clean: false);
+				var targetShots = engine.SiteArtifactsDirectory(f.Path, "target", clean: false);
+				if (imageDiff != "off" && artifacts is null && SiteImages.Compare(fileSystem, baselineShots, targetShots) is { Count: > 0 } pictures)
 				{
+					differing = pictures;
 					lock (screenshots)
 						screenshots.Add((f, pictures));
 					if (imageDiff == "fail")
@@ -297,6 +326,21 @@ internal sealed class JourneyCli(
 							pictures.Select(p => p.Name)
 						);
 					}
+				}
+
+				if (report is not null && (!result.Passed || differing.Count > 0))
+				{
+					var entry = new SiteJourneyResult(
+						f.Id,
+						result.Passed ? null : result.FailureMessage,
+						result.BaselinePath,
+						result.TargetPath ?? string.Empty,
+						differing,
+						baselineShots,
+						targetShots
+					);
+					lock (siteResults)
+						siteResults.Add(entry);
 				}
 
 				return new SnapshotResult(passed, message, string.Empty, result.BaselinePath, result.TargetPath ?? string.Empty);
@@ -343,7 +387,30 @@ internal sealed class JourneyCli(
 		).ConfigureAwait(false);
 		if (screenshots.Count > 0)
 			ReportScreenshots(screenshots, imageDiff == "fail", interactive);
-		return usageErrors > 0 ? Math.Max(exit, ExitCode.Usage) : exit;
+		var code = usageErrors > 0 ? Math.Max(exit, ExitCode.Usage) : exit;
+		if (report is null)
+			return code;
+
+		// Nothing to show means nothing is written or published: a page that says "no differences" is noise on a pull request.
+		if (siteResults.Count == 0)
+		{
+			output.WriteLine("No differences: no report written.");
+			delivery!.WriteOutputs(0, false);
+			return code;
+		}
+
+		var built = new SiteReportBuilder(fileSystem, _root, mask!, report.Images).Build(siteResults, delivery!.Provenance());
+		var delivered = await delivery.DeliverAsync(
+			built,
+			mask!,
+			report.Html,
+			report.PrArtifact,
+			report.PrArtifactName,
+			report.DryRun,
+			"difference(s)",
+			cancellationToken
+		).ConfigureAwait(false);
+		return code == ExitCode.Ok ? delivered : code;
 	}
 
 	/// <summary>The screenshots that differ between the two sites, each with its diff image, drawn when the terminal can show one.</summary>
@@ -943,6 +1010,12 @@ internal sealed class JourneyCommands
 	/// <param name="imageDiff">What a screenshot that differs between the sites means: report (the default: list it with its diff image), fail, or off. Screenshots come from the journey's 'screenshot' steps, one folder per site.</param>
 	/// <param name="project">The folder that holds .snapshots/, relative to the root, for journeys with no *.csproj above them. Without it the folder is the nearest one above each journey that holds a *.csproj.</param>
 	/// <param name="screenshotOnFailure">Take a screenshot when a step fails, on either site: written to failure.png in that site's artifacts folder, and drawn under the failure on a terminal that can show images. Off unless asked for, because a page can show private data.</param>
+	/// <param name="html">Write a self-contained HTML page of the differences to this file: the journeys that differ, with the rules that would explain them, and the screenshots with their diffs. Nothing is written when nothing differs. Credentials are masked and pictures re-encoded.</param>
+	/// <param name="prArtifact">Publish that page to the pull request this job runs for (GitHub Actions, GITHUB_TOKEN with pull-requests: write). Nothing is published when nothing differs, and a publish GitHub refuses is a warning, not a failure.</param>
+	/// <param name="prArtifactName">The pull request artifact's name: a new push adds a version to it.</param>
+	/// <param name="redact">A regular expression for values to mask in the page, on top of the credentials it masks by itself.</param>
+	/// <param name="noImages">Leave the screenshots out of the page: pixels cannot be scanned for secrets.</param>
+	/// <param name="dryRun">With --pr-artifact: say what would be published, and publish nothing.</param>
 	public static async Task<int> Compare(
 		[Argument] string[] files,
 		string? baseline = null,
@@ -976,7 +1049,13 @@ internal sealed class JourneyCommands
 		bool allowAllSkipped = false,
 		string imageDiff = "report",
 		bool screenshotOnFailure = false,
-		string? project = null
+		string? project = null,
+		string? html = null,
+		bool prArtifact = false,
+		string prArtifactName = "site-compare",
+		string[]? redact = null,
+		bool noImages = false,
+		bool dryRun = false
 	)
 	{
 		var browser = new Lazy<Task<Cdp.Browser>>(() => Cdp.Browser.LaunchAsync(), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -1022,6 +1101,9 @@ internal sealed class JourneyCommands
 				ScreenshotOnFailure = screenshotOnFailure,
 				Project = project,
 			};
+			var report = html is not null || prArtifact || dryRun
+				? new SiteReportOptions(html, prArtifact, prArtifactName, dryRun, !noImages, redact, SnapCommands.Environment())
+				: null;
 			return await cli.CompareAsync(
 				files,
 				baseline,
@@ -1034,7 +1116,8 @@ internal sealed class JourneyCommands
 				record,
 				prune,
 				args,
-				imageDiff
+				imageDiff,
+				report
 			).ConfigureAwait(false);
 		}
 		finally

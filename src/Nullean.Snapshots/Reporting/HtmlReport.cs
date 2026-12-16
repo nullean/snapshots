@@ -93,17 +93,30 @@ internal static class HtmlReport
 		html.Append("<span class=\"key\">").Append(Encode(entry.Key)).Append("</span></summary>\n<div class=\"body\">\n");
 
 		html.Append("<p class=\"paths\">");
-		html.Append(entry.VerifiedPath is { } verified ? $"<span>verified <code>{Encode(verified)}</code></span>" : "<span>no verified file yet</span>");
-		html.Append(" <span>received <code>").Append(Encode(entry.ReceivedPath)).Append("</code></span></p>\n");
+		html.Append(
+			entry.VerifiedPath is { } verified
+				? $"<span>{Encode(entry.BeforeLabel)} <code>{Encode(verified)}</code></span>"
+				: $"<span>no {Encode(entry.BeforeLabel)} file yet</span>"
+		);
+		html.Append(" <span>").Append(Encode(entry.AfterLabel)).Append(" <code>").Append(Encode(entry.ReceivedPath)).Append("</code></span></p>\n");
 
 		foreach (var note in entry.Notes)
 			html.Append("<p class=\"note\">").Append(Encode(note)).Append("</p>\n");
+		if (!string.IsNullOrEmpty(entry.Details))
+			html.Append("<pre class=\"details\"><code>").Append(Encode(entry.Details)).Append("</code></pre>\n");
 		if (entry.Images.Count > 0)
 			Images(html, entry);
 		if (entry.Hunks.Count > 0)
 			Diff(html, entry);
 
-		html.Append("<p class=\"accept\">Accept: <code>snap accept ").Append(Encode(entry.Key)).Append("</code></p>\n</div>\n</details>\n");
+		if (entry.Command is not { Length: 0 })
+			html
+				.Append("<p class=\"accept\">")
+				.Append(entry.Command is null ? "Accept" : "Next")
+				.Append(": <code>")
+				.Append(Encode(entry.Command ?? ("snap accept " + entry.Key)))
+				.Append("</code></p>\n");
+		html.Append("</div>\n</details>\n");
 	}
 
 	private static void Diff(StringBuilder html, ChangeEntry entry)
@@ -157,16 +170,24 @@ internal static class HtmlReport
 				.Append("<figure data-role=\"")
 				.Append(role)
 				.Append("\"><img alt=\"")
-				.Append(Encode($"{role}: {entry.Key}"))
+				.Append(Encode($"{Caption(entry, role)}: {entry.Key}"))
 				.Append("\" src=\"data:image/png;base64,")
 				.Append(Convert.ToBase64String(image.Png))
 				.Append("\"><figcaption>")
-				.Append(role)
+				.Append(Encode(Caption(entry, role)))
 				.Append("</figcaption></figure>\n");
 		}
 
 		html.Append("</div>\n");
 	}
+
+	/// <summary>What a picture is called on the page: the entry's own names for its two sides, the role for the rest.</summary>
+	private static string Caption(ChangeEntry entry, string role) => role switch
+	{
+		"verified" => entry.BeforeLabel,
+		"received" => entry.AfterLabel,
+		_ => role,
+	};
 
 	private static void Omitted(StringBuilder html, ChangeReport report)
 	{
@@ -243,6 +264,8 @@ internal static class HtmlReport
 		.paths{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);margin:4px 0 8px}
 		.note{padding:6px 10px;border-left:3px solid var(--chg);background:var(--panel);margin:8px 0}
 		.accept{color:var(--muted);margin:10px 0 0}
+		.details{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:50vh;background:var(--bg)}
+		.details code{display:block;background:none;padding:8px 10px;font-size:12px;white-space:pre-wrap}
 		.diff{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:70vh;background:var(--bg)}
 		.diff code{display:block;background:none;padding:0;font-size:12px;min-width:max-content}
 		.l{display:block;white-space:pre;padding:0 10px}

@@ -33,6 +33,7 @@ Without installing it: `dnx Nullean.Snapshots.Cli accept CatalogTests/Renders`.
 snap journey run 'tests/Shop.Tests/journeys/**/*.journey' --base-url http://localhost:5000/
 snap http run 'tests/Shop.Tests/http/**/*.http' --env dev --var host=http://localhost:5000
 snap journey compare 'journeys/**/*.journey' --baseline https://prod.example.com/ --target https://preview.example.com/
+snap journey compare ... --html site.html          # the same page for a site comparison: journeys that differ, screenshots with baseline, target and diff; --pr-artifact publishes it as "site-compare"
 snap http compare 'http/**/*.http' --baseline https://api.example.com --target https://api-preview.example.com
 snap http load 'http/browse.http' --rps 20 --concurrency 8 --duration 30s --var host=http://localhost:5000
 snap process run --snapshot tests/Shop.Tests/process/tls12.process -- openssl s_client -tls1_2

@@ -77,27 +77,11 @@ internal sealed class SnapCli(
 		CancellationToken cancel = default
 	)
 	{
-		if (string.IsNullOrWhiteSpace(html) && !prArtifact)
-		{
-			error.WriteLine("Pass --html <file> to write the report, --pr-artifact to publish it to the pull request, or both.");
-			return ExitCode.Usage;
-		}
-
-		if (dryRun && !prArtifact)
-		{
-			error.WriteLine("--dry-run goes with --pr-artifact: it says what would be published without publishing.");
-			return ExitCode.Usage;
-		}
-
-		if (prArtifact && !PullRequestArtifact.IsValidName(prArtifactName))
-		{
-			error.WriteLine(
-				$"Error: '{prArtifactName}' is not a valid artifact name: it starts and ends with a letter or number and holds only letters, numbers, spaces, periods, hyphens and underscores."
-			);
-			return ExitCode.Usage;
-		}
-
 		var env = environment ?? new Dictionary<string, string?>();
+		var delivery = new ReportDelivery(fileSystem, _root, output, error, env, httpHandler);
+		if (delivery.CheckOptions(html, prArtifact, prArtifactName, dryRun) is { } usage)
+			return usage;
+
 		SecretMask mask;
 		try
 		{
@@ -109,8 +93,7 @@ internal sealed class SnapCli(
 			return ExitCode.Usage;
 		}
 
-		string? page = null;
-		var changed = 0;
+		ChangeReport? report = null;
 		var code = Run(context =>
 		{
 			var current = context.Pending.Where(p => !p.Stale).ToList();
@@ -123,122 +106,20 @@ internal sealed class SnapCli(
 				return ExitCode.Ok;
 			}
 
-			env.TryGetValue("GITHUB_SERVER_URL", out var server);
-			env.TryGetValue("GITHUB_REPOSITORY", out var repository);
-			env.TryGetValue("GITHUB_RUN_ID", out var run);
-			env.TryGetValue("GITHUB_SHA", out var commit);
-			var runUrl = server is { Length: > 0 } && repository is { Length: > 0 } && run is { Length: > 0 }
-				? $"{server}/{repository}/actions/runs/{run}"
-				: null;
-			var provenance = new ReportProvenance(commit, runUrl, ToolVersion());
-			var report = new ChangeReportBuilder(context.Fs, _root, mask, images).Build(current, provenance);
-			foreach (var warning in report.Warnings)
-				error.WriteLine("Skipping " + warning);
-
-			// A value the report masked is hidden from this job's log too, before anything else could print it.
-			if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")
-			{
-				foreach (var value in mask.LogMasks)
-					output.WriteLine("::add-mask::" + Reporting.GitHubActionsReport.Escape(value));
-			}
-
-			page = HtmlReport.Render(report);
-			changed = report.Entries.Count + report.OmittedKeys.Count;
-			var summary = $"{report.Entries.Count + report.OmittedKeys.Count} changed snapshot(s){(mask.Count > 0 ? $", {mask.Count} value(s) masked" : "")}";
-			if (string.IsNullOrWhiteSpace(html))
-			{
-				output.WriteLine($"Report built: {summary}.");
-				return ExitCode.Ok;
-			}
-
-			var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, html));
-			try
-			{
-				AtomicFile.Write(fileSystem, path, page);
-			}
-			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-			{
-				error.WriteLine($"Error: {html}: {e.Message}");
-				return ExitCode.Io;
-			}
-
-			output.WriteLine($"Wrote {html}: {summary}.");
+			report = new ChangeReportBuilder(context.Fs, _root, mask, images).Build(current, delivery.Provenance());
 			return ExitCode.Ok;
 		});
 
-		var published = false;
-		if (code == ExitCode.Ok && page is not null && prArtifact)
-			published = await PublishAsync(page, prArtifactName, env, dryRun, cancel).ConfigureAwait(false);
-		if (code == ExitCode.Ok)
-			WriteOutputs(env, changed, published);
-		return code;
+		if (code != ExitCode.Ok)
+			return code;
+		if (report is null)
+		{
+			delivery.WriteOutputs(0, false);
+			return ExitCode.Ok;
+		}
+
+		return await delivery.DeliverAsync(report, mask, html, prArtifact, prArtifactName, dryRun, "changed snapshot(s)", cancel).ConfigureAwait(false);
 	}
-
-	/// <summary>
-	/// What a workflow step can read from <c>steps.&lt;id&gt;.outputs</c>: how many snapshots differ and whether a pull request artifact was
-	/// published. Both are numbers or booleans, so nothing a snapshot holds reaches the runner's output file.
-	/// </summary>
-	private void WriteOutputs(IReadOnlyDictionary<string, string?> env, int changed, bool published)
-	{
-		if (!env.TryGetValue("GITHUB_OUTPUT", out var path) || string.IsNullOrWhiteSpace(path))
-			return;
-		try
-		{
-			fileSystem.File.AppendAllText(path, $"changed={changed}\npublished={(published ? "true" : "false")}\n", SnapshotText.Encoding);
-		}
-		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-		{
-			Warn($"The step outputs could not be written to GITHUB_OUTPUT: {e.Message}", env);
-		}
-	}
-
-	/// <summary>Publishes the page, or says why it did not: every outcome but a refusal to even try is a line, never a failure.</summary>
-	private async Task<bool> PublishAsync(string page, string name, IReadOnlyDictionary<string, string?> env, bool dryRun, CancellationToken cancel)
-	{
-		var target = PullRequestArtifact.Resolve(fileSystem, env, out var reason);
-		if (target is null)
-		{
-			Warn($"No pull request artifact was published: {reason}.", env);
-			return false;
-		}
-
-		if (dryRun)
-		{
-			output.WriteLine(
-				$"Dry run: would publish '{name}' ({Encoding.UTF8.GetByteCount(page):N0} bytes) to {target.Repository}#{target.Number} at {target.HeadSha[..12]}."
-			);
-			return false;
-		}
-
-		if (!env.TryGetValue("GITHUB_TOKEN", out var token) || string.IsNullOrWhiteSpace(token))
-		{
-			Warn("No pull request artifact was published: GITHUB_TOKEN is not set. Pass it to the step with 'env: GITHUB_TOKEN: ${{ github.token }}'.", env);
-			return false;
-		}
-
-		// No redirects: a redirect is the one way the token could be sent somewhere GITHUB_API_URL did not name.
-		using var http = new HttpClient(httpHandler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
-		var result = await PullRequestArtifact.PublishAsync(http, target, name, page, token, cancel).ConfigureAwait(false);
-		if (result.Published)
-			output.WriteLine(result.Message);
-		else
-			Warn($"No pull request artifact was published: {result.Message}.", env);
-		return result.Published;
-	}
-
-	private void Warn(string message, IReadOnlyDictionary<string, string?> env)
-	{
-		if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")
-			output.WriteLine($"::warning title=snap report::{Reporting.GitHubActionsReport.Escape(message)}");
-		else
-			error.WriteLine("Warning: " + message);
-	}
-
-	private static string ToolVersion() =>
-		typeof(SnapCli).Assembly.GetCustomAttributes(
-			typeof(System.Reflection.AssemblyInformationalVersionAttribute),
-			false
-		) is [System.Reflection.AssemblyInformationalVersionAttribute v, ..] ? v.InformationalVersion.Split('+')[0] : "unknown";
 
 	public int Diff(string pattern) =>
 		Run((pending, fs) =>
@@ -836,7 +717,10 @@ internal sealed class SnapCli(
 
 	private string Relative(string path) => SnapshotPath.Relative(fileSystem, _root, path);
 
-	private ScopedFileSystem.ScopedFileSystem Scoped(string scopeRoot) =>
+	private ScopedFileSystem.ScopedFileSystem Scoped(string scopeRoot) => ScopedTo(fileSystem, scopeRoot);
+
+	/// <summary><paramref name="fileSystem"/> confined to <paramref name="scopeRoot"/>: a path or link that leaves it is refused.</summary>
+	internal static ScopedFileSystem.ScopedFileSystem ScopedTo(IFileSystem fileSystem, string scopeRoot) =>
 		new(
 			fileSystem,
 			new ScopedFileSystemOptions(scopeRoot)

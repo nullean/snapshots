@@ -35,6 +35,11 @@ internal sealed record ChangeImage(string Role, byte[] Png);
 /// <param name="HiddenLines">Diff lines left out by <see cref="ReportLimits.MaxDiffLines"/>.</param>
 /// <param name="Images">The pictures of an image snapshot, already re-encoded and within the limits.</param>
 /// <param name="Notes">What the page says about this snapshot besides its diff: a picture left out, a file too large.</param>
+/// <param name="Details">Text shown as is under the paths, already masked: a site comparison's differences and the rules that would explain them.</param>
+/// <param name="BeforeLabel">What the first side is called: <c>verified</c> for a snapshot, <c>baseline</c> for a site comparison.</param>
+/// <param name="AfterLabel">What the second side is called: <c>received</c> for a snapshot, <c>target</c> for a site comparison.</param>
+/// <param name="Command">What to run next. <see langword="null"/> is <c>snap accept {Key}</c>; an empty string says nothing.</param>
+/// <param name="KindName">The kind badge, when the extension does not say it.</param>
 internal sealed record ChangeEntry(
 	string Key,
 	string Extension,
@@ -44,19 +49,25 @@ internal sealed record ChangeEntry(
 	IReadOnlyList<IReadOnlyList<string>> Hunks,
 	int HiddenLines,
 	IReadOnlyList<ChangeImage> Images,
-	IReadOnlyList<string> Notes
+	IReadOnlyList<string> Notes,
+	string? Details = null,
+	string BeforeLabel = "verified",
+	string AfterLabel = "received",
+	string? Command = null,
+	string? KindName = null
 )
 {
 	/// <summary>The kind of snapshot, from its extension, for the page's filter and badge.</summary>
-	public string Kind => Extension switch
-	{
-		"png" => "image",
-		"journey" or "aria" => "journey",
-		"responses" => "http",
-		"api" => "api",
-		"inline" => "inline",
-		_ => "text",
-	};
+	public string Kind =>
+		KindName ?? Extension switch
+		{
+			"png" => "image",
+			"journey" or "aria" => "journey",
+			"responses" => "http",
+			"api" => "api",
+			"inline" => "inline",
+			_ => "text",
+		};
 }
 
 /// <summary>Where a report came from, so a reviewer can tie the page to a run.</summary>
@@ -109,6 +120,11 @@ internal sealed record ChangeReport(
 
 			foreach (var note in entry.Notes)
 				Add(note);
+			Add(entry.Details ?? string.Empty);
+			Add(entry.BeforeLabel);
+			Add(entry.AfterLabel);
+			Add(entry.Command ?? string.Empty);
+			Add(entry.Kind);
 		}
 
 		foreach (var key in OmittedKeys)

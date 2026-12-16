@@ -19,6 +19,7 @@ public class JourneyCompareTests
 		public StringWriter Err { get; } = new();
 		public List<string> Ran { get; } = [];
 		public string? Project { get; set; }
+		public SiteReportOptions? Report { get; set; }
 		public Func<string, JourneyTranscript>? Prod { get; set; }
 		public Func<string, JourneyTranscript>? Preview { get; set; }
 
@@ -85,7 +86,8 @@ public class JourneyCompareTests
 				record: record,
 				prune: prune,
 				more: new JourneyRunArgs { Interactive = false, ScreenshotOnFailure = screenshotOnFailure, Project = Project },
-				imageDiff: imageDiff
+				imageDiff: imageDiff,
+				report: Report
 			);
 
 		public string Output => Out.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -474,5 +476,115 @@ public class JourneyCompareTests
 		difference.Name.Should().Be("nav.png");
 		difference.DiffPath.Should().NotBeNull();
 		File.Exists(difference.DiffPath).Should().BeTrue();
+	}
+
+	// A page of the differences: html, and the pull request artifact
+
+	private static SiteReportOptions Options(
+		Dictionary<string, string?>? env = null,
+		string? html = "report.html",
+		bool prArtifact = false,
+		bool dryRun = false,
+		bool images = true
+	) => new(html, prArtifact, "site-compare", dryRun, images, null, env ?? []);
+
+	private static string Page(Run run) => run.P.Fs.File.ReadAllText(run.P.Fs.Path.Combine(run.P.Project.Directory, "report.html"));
+
+	private static bool Wrote(Run run) => run.P.Fs.File.Exists(run.P.Fs.Path.Combine(run.P.Project.Directory, "report.html"));
+
+	[Test]
+	public async Task AJourneyThatDiffersIsOnThePageWithTheRuleThatWouldExplainIt()
+	{
+		var run = new Run { Report = Options() };
+
+		(await run.Compare()).Should().Be(1);
+
+		var page = Page(run);
+		page.Should().Contain("data-kind=\"site\"").And.Contain("added link &quot;What&#39;s new&quot;").And.Contain("baseline <code>");
+		page.Should().NotContain("snap accept");
+		run.Output.Should().Contain("Wrote report.html: 1 difference(s).");
+	}
+
+	[Test]
+	public async Task ADifferingScreenshotIsOnThePageAsBaselineTargetAndDiff()
+	{
+		var run = WithRule(new Run());
+		run.Report = Options();
+
+		(await run.Compare()).Should().Be(0);
+
+		var page = Page(run);
+		page.Should().Contain("data-kind=\"image\"").And.Contain("<figcaption>baseline</figcaption>").And.Contain("<figcaption>target</figcaption>");
+		page.Should().Contain("<figcaption>diff</figcaption>").And.Contain("data:image/png;base64,").And.Contain("1 of 128 pixels differ");
+	}
+
+	[Test]
+	public async Task NoImagesLeavesThePicturesOut()
+	{
+		var run = WithRule(new Run());
+		run.Report = Options(images: false);
+
+		await run.Compare();
+
+		Page(run).Should().NotContain("data:image/png").And.Contain("--no-images");
+	}
+
+	[Test]
+	public async Task WhenNothingDiffersNothingIsWrittenOrPublished()
+	{
+		var run = new Run();
+		run.P.Fs.AddFile(run.Rules, new MockFileData("## snapshot*\nadded link \"What's new\"\n"));
+		var output = run.P.Fs.Path.Combine(TestProject.Root, "out.txt");
+		run.Report = Options(new Dictionary<string, string?> { ["GITHUB_OUTPUT"] = output }, prArtifact: true);
+
+		(await run.Compare()).Should().Be(0);
+
+		Wrote(run).Should().BeFalse();
+		run.Output.Should().Contain("No differences: no report written.");
+		run.P.Fs.File.ReadAllText(output).Should().Be("changed=0\npublished=false\n");
+	}
+
+	[Test]
+	public async Task ACredentialInADifferenceIsMaskedOnThePage()
+	{
+		var run = new Run();
+		var token = "ghp_" + new string('a', 36);
+		run.Preview = file => new JourneyTranscript(file, PreviewNav + $"  - link \"{token}\"\n", null);
+		run.Report = Options();
+
+		await run.Compare();
+
+		Page(run).Should().NotContain(token).And.Contain("***");
+	}
+
+	[Test]
+	public async Task ADryRunPublishNeedsAPullRequestAndSaysSoWhenThereIsNone()
+	{
+		var run = new Run { Report = Options(prArtifact: true, dryRun: true) };
+
+		(await run.Compare()).Should().Be(1);
+
+		run.Error.Should().Contain("No pull request artifact was published");
+	}
+
+	[Test]
+	public async Task ADryRunWithoutPrArtifactIsAUsageErrorAndNothingRuns()
+	{
+		var run = new Run { Report = Options(dryRun: true) };
+
+		(await run.Compare()).Should().Be(ExitCode.Usage);
+
+		run.Ran.Should().BeEmpty();
+		run.Error.Should().Contain("--dry-run goes with --pr-artifact");
+	}
+
+	[Test]
+	public async Task AnInvalidRedactPatternIsAUsageError()
+	{
+		var run = new Run { Report = Options() with { Redact = ["("] } };
+
+		(await run.Compare()).Should().Be(ExitCode.Usage);
+
+		run.Error.Should().Contain("is not a valid regular expression");
 	}
 }
