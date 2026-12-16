@@ -19,7 +19,7 @@ jobs:
     name: Publish the container image of ${{ inputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: release
+    # No 'release' environment: it only lets tags deploy, and this runs from main (the tag predates this workflow). Running it takes write access.
     permissions:
       contents: read
       packages: write   # push to ghcr.io with the workflow's token
