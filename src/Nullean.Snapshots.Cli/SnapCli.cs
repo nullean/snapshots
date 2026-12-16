@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Nullean.ScopedFileSystem;
+using Nullean.Snapshots.Reporting;
 
 namespace Nullean.Snapshots.Cli;
 
@@ -20,7 +21,13 @@ internal static class ExitCode
 /// What each <c>snap</c> command does, over an <see cref="IFileSystem"/> and two writers so tests can run it in
 /// process. Reads and writes are scoped to <paramref name="root"/>.
 /// </summary>
-internal sealed class SnapCli(IFileSystem fileSystem, string root, TextWriter output, TextWriter error)
+internal sealed class SnapCli(
+	IFileSystem fileSystem,
+	string root,
+	TextWriter output,
+	TextWriter error,
+	IReadOnlyDictionary<string, string?>? environment = null
+)
 {
 	private static readonly string[] AllowedHiddenFolders = [".snapshots", ".artifacts"];
 
@@ -50,6 +57,87 @@ internal sealed class SnapCli(IFileSystem fileSystem, string root, TextWriter ou
 				output.WriteLine(StaleNote(pending.Count(p => p.Stale)));
 			return ExitCode.Pending;
 		});
+
+	/// <summary>
+	/// Writes a self-contained HTML page of what changed: the diff of each pending text snapshot and the pictures of each image
+	/// snapshot. Writes nothing when no snapshot differs. Stale received files are left out: they are output of an earlier run.
+	/// Credentials are masked first and pictures are re-encoded (see <see cref="ChangeReportBuilder"/>); the exit code is
+	/// <see cref="ExitCode.Ok"/> whether or not there is a report, since pending snapshots are what <c>snap status</c> reports.
+	/// </summary>
+	public int Report(string? html, bool images, IReadOnlyList<string>? redact)
+	{
+		if (string.IsNullOrWhiteSpace(html))
+		{
+			error.WriteLine("Pass --html <file>: where to write the report.");
+			return ExitCode.Usage;
+		}
+
+		var env = environment ?? new Dictionary<string, string?>();
+		SecretMask mask;
+		try
+		{
+			mask = new SecretMask(redact, env);
+		}
+		catch (ArgumentException e)
+		{
+			error.WriteLine("Error: " + e.Message);
+			return ExitCode.Usage;
+		}
+
+		return Run(context =>
+		{
+			var current = context.Pending.Where(p => !p.Stale).ToList();
+			var stale = context.Pending.Count - current.Count;
+			if (stale > 0)
+				output.WriteLine($"Left {stale} stale received file(s) out of the report: they are output of an earlier run. Run the tests again.");
+			if (current.Count == 0)
+			{
+				output.WriteLine("No pending snapshots: no report written.");
+				return ExitCode.Ok;
+			}
+
+			env.TryGetValue("GITHUB_SERVER_URL", out var server);
+			env.TryGetValue("GITHUB_REPOSITORY", out var repository);
+			env.TryGetValue("GITHUB_RUN_ID", out var run);
+			env.TryGetValue("GITHUB_SHA", out var commit);
+			var runUrl = server is { Length: > 0 } && repository is { Length: > 0 } && run is { Length: > 0 }
+				? $"{server}/{repository}/actions/runs/{run}"
+				: null;
+			var provenance = new ReportProvenance(commit, runUrl, ToolVersion());
+			var report = new ChangeReportBuilder(context.Fs, _root, mask, images).Build(current, provenance);
+			foreach (var warning in report.Warnings)
+				error.WriteLine("Skipping " + warning);
+
+			// A value the report masked is hidden from this job's log too, before anything else could print it.
+			if (env.TryGetValue("GITHUB_ACTIONS", out var actions) && actions == "true")
+			{
+				foreach (var value in mask.LogMasks)
+					output.WriteLine("::add-mask::" + Reporting.GitHubActionsReport.Escape(value));
+			}
+
+			var path = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(_root, html));
+			try
+			{
+				AtomicFile.Write(fileSystem, path, HtmlReport.Render(report));
+			}
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+			{
+				error.WriteLine($"Error: {html}: {e.Message}");
+				return ExitCode.Io;
+			}
+
+			output.WriteLine(
+				$"Wrote {html}: {report.Entries.Count + report.OmittedKeys.Count} changed snapshot(s){(mask.Count > 0 ? $", {mask.Count} value(s) masked" : "")}."
+			);
+			return ExitCode.Ok;
+		});
+	}
+
+	private static string ToolVersion() =>
+		typeof(SnapCli).Assembly.GetCustomAttributes(
+			typeof(System.Reflection.AssemblyInformationalVersionAttribute),
+			false
+		) is [System.Reflection.AssemblyInformationalVersionAttribute v, ..] ? v.InformationalVersion.Split('+')[0] : "unknown";
 
 	public int Diff(string pattern) =>
 		Run((pending, fs) =>

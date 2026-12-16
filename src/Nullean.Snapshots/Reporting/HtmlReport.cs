@@ -1,0 +1,316 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Nullean.Snapshots.Reporting;
+
+/// <summary>
+/// Renders a <see cref="ChangeReport"/> as one self-contained HTML page: no network, no external file. Everything that came from
+/// a snapshot is HTML-encoded and shown as text (a received <c>.html</c> snapshot is source here, never rendered), and a
+/// Content-Security-Policy allows only this page's own style and script, which it names by hash, and <c>data:</c> pictures. The
+/// page reads fine without its script; the script adds filters and the picture modes that need a slider.
+/// </summary>
+internal static class HtmlReport
+{
+	public static string Render(ChangeReport report)
+	{
+		var body = new StringBuilder();
+		Header(body, report);
+		var open = report.Entries.Count <= 10 ? report.Entries.Count : 3;
+		for (var i = 0; i < report.Entries.Count; i++)
+			Entry(body, report.Entries[i], i < open);
+		Omitted(body, report);
+		Footer(body, report);
+
+		var csp =
+			$"default-src 'none'; img-src data:; style-src 'sha256-{Hash(Style)}'; script-src 'sha256-{Hash(Script)}'; base-uri 'none'; form-action 'none'";
+		var page = new StringBuilder();
+		page.Append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+		page.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+		page.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"").Append(Encode(csp)).Append("\">\n");
+		page.Append("<title>Snapshot changes</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n");
+		page.Append(body);
+		page.Append("<script>").Append(Script).Append("</script>\n</body>\n</html>\n");
+		return page.ToString();
+	}
+
+	private static void Header(StringBuilder html, ChangeReport report)
+	{
+		var added = report.Entries.Count(e => e.IsNew);
+		var changed = report.Entries.Count - added;
+		var total = report.Entries.Count + report.OmittedKeys.Count;
+		html.Append("<header>\n<h1>Snapshot changes</h1>\n<p class=\"summary\">");
+		html.Append(total.ToString(CultureInfo.InvariantCulture)).Append(total == 1 ? " snapshot differs" : " snapshots differ");
+		html.Append(": ").Append(changed.ToString(CultureInfo.InvariantCulture)).Append(" changed, ");
+		html.Append(added.ToString(CultureInfo.InvariantCulture)).Append(" new");
+		if (report.OmittedKeys.Count > 0)
+			html.Append(", ").Append(report.OmittedKeys.Count.ToString(CultureInfo.InvariantCulture)).Append(" only listed");
+		html.Append(".</p>\n<p class=\"hint\">Review and accept locally with <code>snap review</code>. Nothing here is accepted for you.</p>\n");
+
+		if (report.Entries.Count > 1)
+		{
+			html.Append("<nav class=\"filters\" aria-label=\"Filter\">\n");
+			Filter(html, "state", "all", "All", true);
+			if (changed > 0)
+				Filter(html, "state", "changed", "Changed", false);
+			if (added > 0)
+				Filter(html, "state", "new", "New", false);
+			var kinds = report.Entries.Select(e => e.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+			if (kinds.Count > 1)
+			{
+				Filter(html, "kind", "all", "Any kind", true);
+				foreach (var kind in kinds)
+					Filter(html, "kind", kind, kind, false);
+			}
+
+			html.Append("</nav>\n");
+		}
+
+		html.Append("</header>\n<main>\n");
+	}
+
+	private static void Filter(StringBuilder html, string group, string value, string label, bool on) =>
+		html
+			.Append("<button type=\"button\" data-group=\"")
+			.Append(group)
+			.Append("\" data-value=\"")
+			.Append(Encode(value))
+			.Append('"')
+			.Append(on ? " class=\"on\" aria-pressed=\"true\"" : " aria-pressed=\"false\"")
+			.Append('>')
+			.Append(Encode(label))
+			.Append("</button>\n");
+
+	private static void Entry(StringBuilder html, ChangeEntry entry, bool open)
+	{
+		var state = entry.IsNew ? "new" : "changed";
+		html.Append("<details class=\"entry\" data-state=\"").Append(state).Append("\" data-kind=\"").Append(entry.Kind).Append('"');
+		if (open)
+			html.Append(" open");
+		html.Append(">\n<summary><span class=\"badge ").Append(state).Append("\">").Append(state).Append("</span> ");
+		html.Append("<span class=\"badge kind\">").Append(Encode(entry.Kind)).Append("</span> ");
+		html.Append("<span class=\"key\">").Append(Encode(entry.Key)).Append("</span></summary>\n<div class=\"body\">\n");
+
+		html.Append("<p class=\"paths\">");
+		html.Append(entry.VerifiedPath is { } verified ? $"<span>verified <code>{Encode(verified)}</code></span>" : "<span>no verified file yet</span>");
+		html.Append(" <span>received <code>").Append(Encode(entry.ReceivedPath)).Append("</code></span></p>\n");
+
+		foreach (var note in entry.Notes)
+			html.Append("<p class=\"note\">").Append(Encode(note)).Append("</p>\n");
+		if (entry.Images.Count > 0)
+			Images(html, entry);
+		if (entry.Hunks.Count > 0)
+			Diff(html, entry);
+
+		html.Append("<p class=\"accept\">Accept: <code>snap accept ").Append(Encode(entry.Key)).Append("</code></p>\n</div>\n</details>\n");
+	}
+
+	private static void Diff(StringBuilder html, ChangeEntry entry)
+	{
+		html.Append("<pre class=\"diff\"><code>");
+		foreach (var hunk in entry.Hunks)
+		{
+			foreach (var line in hunk)
+			{
+				var kind = line switch
+				{
+					['@', '@', ..] => "hunk",
+					['+', ..] => "add",
+					['-', ..] => "del",
+					_ => "ctx",
+				};
+				html.Append("<span class=\"l ").Append(kind).Append("\">").Append(Encode(line)).Append("</span>");
+			}
+		}
+
+		if (entry.HiddenLines > 0)
+			html
+				.Append("<span class=\"l hunk\">")
+				.Append(entry.HiddenLines.ToString(CultureInfo.InvariantCulture))
+				.Append(" more diff lines are not shown. Run snap diff locally.</span>");
+		html.Append("</code></pre>\n");
+	}
+
+	/// <summary>
+	/// Each picture is in the page once: the modes are CSS on this container (<c>data-mode</c>), so side by side, swipe and onion skin
+	/// do not triple the size.
+	/// </summary>
+	private static void Images(StringBuilder html, ChangeEntry entry)
+	{
+		var roles = entry.Images.Select(i => i.Role).ToHashSet(StringComparer.Ordinal);
+		var mode = roles.Contains("zoom") ? "zoom" : roles.Contains("diff") ? "diff" : "side";
+		var both = roles.Contains("verified") && roles.Contains("received");
+		html
+			.Append("<div class=\"imgs\" data-mode=\"")
+			.Append(mode)
+			.Append("\" data-both=\"")
+			.Append(both ? "1" : "0")
+			.Append("\" data-has=\"")
+			.Append(string.Join(' ', roles.Order(StringComparer.Ordinal)))
+			.Append("\">\n");
+		foreach (var role in new[] { "verified", "received", "diff", "zoom" })
+		{
+			if (entry.Images.FirstOrDefault(i => i.Role == role) is not { } image)
+				continue;
+			html
+				.Append("<figure data-role=\"")
+				.Append(role)
+				.Append("\"><img alt=\"")
+				.Append(Encode($"{role}: {entry.Key}"))
+				.Append("\" src=\"data:image/png;base64,")
+				.Append(Convert.ToBase64String(image.Png))
+				.Append("\"><figcaption>")
+				.Append(role)
+				.Append("</figcaption></figure>\n");
+		}
+
+		html.Append("</div>\n");
+	}
+
+	private static void Omitted(StringBuilder html, ChangeReport report)
+	{
+		if (report.OmittedKeys.Count > 0)
+		{
+			html
+				.Append("<section class=\"omitted\"><h2>")
+				.Append(report.OmittedKeys.Count.ToString(CultureInfo.InvariantCulture))
+				.Append(" more, not shown</h2>\n<p>Past the limit of ")
+				.Append(ReportLimits.MaxEntries.ToString(CultureInfo.InvariantCulture))
+				.Append(". Review them with <code>snap review</code>.</p>\n<ul>");
+			foreach (var key in report.OmittedKeys)
+				html.Append("<li><code>").Append(Encode(key)).Append("</code></li>");
+			html.Append("</ul></section>\n");
+		}
+
+		if (report.Warnings.Count > 0)
+		{
+			html.Append("<section class=\"omitted\"><h2>Skipped</h2>\n<ul>");
+			foreach (var warning in report.Warnings)
+				html.Append("<li>").Append(Encode(warning)).Append("</li>");
+			html.Append("</ul></section>\n");
+		}
+	}
+
+	private static void Footer(StringBuilder html, ChangeReport report)
+	{
+		html.Append("</main>\n<footer>\n<p>");
+		html.Append("Written by <code>snap ").Append(Encode(report.Provenance.Version)).Append("</code>");
+		if (report.Provenance.Commit is { Length: > 0 } commit)
+			html.Append(" for commit <code>").Append(Encode(commit.Length > 12 ? commit[..12] : commit)).Append("</code>");
+		if (report.Provenance.RunUrl is { } url && url.StartsWith("https://", StringComparison.Ordinal))
+			html.Append(" in <a href=\"").Append(Encode(url)).Append("\" rel=\"noreferrer noopener\">this workflow run</a>");
+		html.Append(".</p>\n");
+		if (report.Masked > 0)
+			html
+				.Append("<p>")
+				.Append(report.Masked.ToString(CultureInfo.InvariantCulture))
+				.Append(report.Masked == 1 ? " value was" : " values were")
+				.Append(" masked as ")
+				.Append(Encode(SecretMask.Replacement))
+				.Append(" because they looked like credentials.</p>\n");
+		html.Append("<p class=\"digest\">Report data SHA-256 <code>").Append(report.Digest()).Append("</code></p>\n</footer>\n");
+	}
+
+	private static string Encode(string text) => WebUtility.HtmlEncode(text);
+
+	private static string Hash(string text) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+	// The style and script are named in the CSP by the hash of exactly these strings, so they are rendered unchanged.
+	private const string Style =
+		"""
+
+		:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--add:#dafbe1;--addfg:#116329;--del:#ffebe9;--delfg:#82071e;--hunk:#ddf4ff;--hunkfg:#0550ae;--new:#1a7f37;--chg:#9a6700}
+		@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--add:#12261e;--addfg:#7ee787;--del:#2d1214;--delfg:#ffa198;--hunk:#0d2240;--hunkfg:#79c0ff;--new:#3fb950;--chg:#d29922}}
+		:root[data-theme=dark]{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--add:#12261e;--addfg:#7ee787;--del:#2d1214;--delfg:#ffa198;--hunk:#0d2240;--hunkfg:#79c0ff;--new:#3fb950;--chg:#d29922}
+		*{box-sizing:border-box}
+		body{margin:0;padding:0 16px 48px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+		header,main,footer{max-width:1100px;margin:0 auto}
+		h1{font-size:22px;margin:24px 0 4px}h2{font-size:16px}
+		.summary{margin:0;font-size:15px}.hint{margin:4px 0 12px;color:var(--muted)}
+		code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+		.filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
+		.filters button{font:inherit;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--fg);cursor:pointer}
+		.filters button.on{background:var(--fg);color:var(--bg)}
+		.entry{border:1px solid var(--line);border-radius:8px;margin:0 0 12px;background:var(--bg)}
+		.entry[hidden]{display:none}
+		.entry>summary{cursor:pointer;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+		.entry[open]>summary{border-bottom:1px solid var(--line);background:var(--panel);border-radius:8px 8px 0 0}
+		.key{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+		.badge{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding:1px 7px;border-radius:999px;border:1px solid var(--line)}
+		.badge.new{color:var(--new);border-color:var(--new)}.badge.changed{color:var(--chg);border-color:var(--chg)}.badge.kind{color:var(--muted)}
+		.body{padding:8px 12px 12px}
+		.paths{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);margin:4px 0 8px}
+		.note{padding:6px 10px;border-left:3px solid var(--chg);background:var(--panel);margin:8px 0}
+		.accept{color:var(--muted);margin:10px 0 0}
+		.diff{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:70vh;background:var(--bg)}
+		.diff code{display:block;background:none;padding:0;font-size:12px;min-width:max-content}
+		.l{display:block;white-space:pre;padding:0 10px}
+		.l.add{background:var(--add);color:var(--addfg)}.l.del{background:var(--del);color:var(--delfg)}.l.hunk{background:var(--hunk);color:var(--hunkfg)}
+		.imgs{margin:8px 0}
+		.imgs figure{margin:0 0 8px}
+		.imgs img{display:block;max-width:100%;height:auto;border:1px solid var(--line);background:repeating-conic-gradient(var(--panel) 0 25%,var(--bg) 0 50%) 0 0/16px 16px}
+		.imgs figcaption{color:var(--muted);font-size:12px;margin-top:2px}
+		.imgs[data-mode=side]{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+		.imgs[data-mode=side] figure[data-role=diff],.imgs[data-mode=side] figure[data-role=zoom]{display:none}
+		.imgs[data-mode=diff] figure:not([data-role=diff]),.imgs[data-mode=zoom] figure:not([data-role=zoom]){display:none}
+		.imgs[data-mode=swipe],.imgs[data-mode=onion]{position:relative;display:grid;width:fit-content;max-width:100%}
+		.imgs[data-mode=swipe] figure[data-role=diff],.imgs[data-mode=swipe] figure[data-role=zoom],.imgs[data-mode=onion] figure[data-role=diff],.imgs[data-mode=onion] figure[data-role=zoom]{display:none}
+		.imgs[data-mode=swipe] figure[data-role],.imgs[data-mode=onion] figure[data-role]{grid-area:1/1;margin:0}
+		.imgs[data-mode=swipe] figcaption,.imgs[data-mode=onion] figcaption{display:none}
+		.modes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
+		.modes button{font:inherit;font-size:12px;padding:2px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+		.modes button.on{background:var(--fg);color:var(--bg)}
+		.modes input{flex:1;min-width:140px;max-width:320px}
+		.omitted{border:1px dashed var(--line);border-radius:8px;padding:4px 12px;margin:16px 0}
+		footer{margin-top:32px;color:var(--muted);font-size:12px}footer p{margin:4px 0}
+		.digest code{font-size:11px}
+		""";
+
+	private const string Script =
+		"""
+
+		(function(){
+		var root=document.documentElement;root.classList.add('js');
+		var entries=[].slice.call(document.querySelectorAll('.entry'));
+		var active={state:'all',kind:'all'};
+		function apply(){entries.forEach(function(e){
+		var okState=active.state==='all'||e.getAttribute('data-state')===active.state;
+		var okKind=active.kind==='all'||e.getAttribute('data-kind')===active.kind;
+		e.hidden=!(okState&&okKind);});}
+		[].forEach.call(document.querySelectorAll('.filters button'),function(b){
+		b.addEventListener('click',function(){
+		var g=b.getAttribute('data-group');active[g]=b.getAttribute('data-value');
+		[].forEach.call(document.querySelectorAll('.filters button[data-group="'+g+'"]'),function(o){
+		var on=o===b;o.classList.toggle('on',on);o.setAttribute('aria-pressed',on?'true':'false');});
+		apply();});});
+		[].forEach.call(document.querySelectorAll('.imgs'),function(box){
+		var has=(box.getAttribute('data-has')||'').split(' ');
+		var modes=[['side','Side by side']];
+		if(has.indexOf('diff')>=0)modes.push(['diff','Diff']);
+		if(has.indexOf('zoom')>=0)modes.push(['zoom','Zoom']);
+		if(box.getAttribute('data-both')==='1'){modes.push(['swipe','Swipe']);modes.push(['onion','Onion skin']);}
+		if(modes.length<2)return;
+		var bar=document.createElement('div');bar.className='modes';
+		var slider=document.createElement('input');slider.type='range';slider.min='0';slider.max='100';slider.value='50';slider.hidden=true;
+		slider.setAttribute('aria-label','Position');
+		var received=box.querySelector('figure[data-role=received]');
+		var buttons=[];
+		function show(mode){
+		box.setAttribute('data-mode',mode);
+		buttons.forEach(function(x){var on=x.mode===mode;x.el.classList.toggle('on',on);x.el.setAttribute('aria-pressed',on?'true':'false');});
+		slider.hidden=!(mode==='swipe'||mode==='onion');
+		if(received){received.style.clipPath='';received.style.opacity='';}
+		move();}
+		function move(){
+		var m=box.getAttribute('data-mode');if(!received)return;
+		if(m==='swipe')received.style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';
+		if(m==='onion')received.style.opacity=String(slider.value/100);}
+		slider.addEventListener('input',move);
+		modes.forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
+		el.addEventListener('click',function(){show(m[0]);});buttons.push({mode:m[0],el:el});bar.appendChild(el);});
+		bar.appendChild(slider);box.parentNode.insertBefore(bar,box.nextSibling);
+		show(box.getAttribute('data-mode'));});
+		})();
+		""";
+}
