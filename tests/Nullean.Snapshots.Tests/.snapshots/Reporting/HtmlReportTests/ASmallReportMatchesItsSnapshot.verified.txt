@@ -8,18 +8,24 @@
 <style>(the page's style)</style>
 </head>
 <body>
+<input type="radio" class="flt" name="state" id="s-all" checked>
+<input type="radio" class="flt" name="state" id="s-changed">
+<input type="radio" class="flt" name="state" id="s-new">
+<input type="radio" class="flt" name="kind" id="k-all" checked>
+<input type="radio" class="flt" name="kind" id="k-0">
+<input type="radio" class="flt" name="kind" id="k-1">
 <header>
 <img class="logo" alt="snapshots" width="184" height="64" src="(the logo)">
 <h1>Snapshot changes</h1>
 <p class="summary">4 snapshots differ: 2 changed, 1 new, 1 only listed.</p>
 <p class="hint">Review and accept locally with <code>snap review</code>. Nothing here is accepted for you.</p>
 <nav class="filters" aria-label="Filter">
-<button type="button" data-group="state" data-value="all" class="on" aria-pressed="true">All</button>
-<button type="button" data-group="state" data-value="changed" aria-pressed="false">Changed</button>
-<button type="button" data-group="state" data-value="new" aria-pressed="false">New</button>
-<button type="button" data-group="kind" data-value="all" class="on" aria-pressed="true">Any kind</button>
-<button type="button" data-group="kind" data-value="image" aria-pressed="false">image</button>
-<button type="button" data-group="kind" data-value="text" aria-pressed="false">text</button>
+<label for="s-all">All</label>
+<label for="s-changed">Changed</label>
+<label for="s-new">New</label>
+<label for="k-all">Any kind</label>
+<label for="k-0">image</label>
+<label for="k-1">text</label>
 </nav>
 </header>
 <main>
@@ -27,7 +33,10 @@
 <summary><span class="badge changed">changed</span> <span class="badge kind">text</span> <span class="key">A/Rendering/TableTests/Renders</span></summary>
 <div class="body">
 <p class="paths"><span>verified <code>tests/A/.snapshots/X.verified.txt</code></span> <span>received <code>.artifacts/.snapshots/received/A/X.received.txt</code></span></p>
-<div class="difview" data-view="side">
+<div class="difview">
+<input type="radio" class="vw vs" name="v(n)" id="v(n)-s" checked>
+<input type="radio" class="vw vu" name="v(n)" id="v(n)-u">
+<div class="modes"><label class="ls" for="v(n)-s">Side by side</label><label class="lu" for="v(n)-u">Unified</label></div>
 <pre class="diff unified"><code><span class="l hunk">@@ line 1 @@</span><span class="l del">-old</span><span class="l add">+&lt;td&gt;Kibana&lt;/td&gt;</span></code></pre>
 <table class="diff sbs"><tbody>
 <tr><td class="hunk" colspan="2">@@ line 1 @@</td></tr>
@@ -41,7 +50,10 @@
 <summary><span class="badge new">new</span> <span class="badge kind">text</span> <span class="key">A/Rendering/ListTests/Renders</span></summary>
 <div class="body">
 <p class="paths"><span>no verified file yet</span> <span>received <code>.artifacts/.snapshots/received/A/X.received.txt</code></span></p>
-<div class="difview" data-view="side">
+<div class="difview">
+<input type="radio" class="vw vs" name="v(n)" id="v(n)-s" checked>
+<input type="radio" class="vw vu" name="v(n)" id="v(n)-u">
+<div class="modes"><label class="ls" for="v(n)-s">Side by side</label><label class="lu" for="v(n)-u">Unified</label></div>
 <pre class="diff unified"><code><span class="l hunk">@@ line 1 @@</span><span class="l add">+new</span></code></pre>
 <table class="diff sbs"><tbody>
 <tr><td class="hunk" colspan="2">@@ line 1 @@</td></tr>
@@ -56,10 +68,17 @@
 <div class="body">
 <p class="paths"><span>verified <code>tests/A/.snapshots/Draws.verified.png</code></span> <span>received <code>.artifacts/.snapshots/received/A/Draws.received.png</code></span></p>
 <p class="note">The zoom picture is left out.</p>
-<div class="imgs" data-mode="diff" data-both="1" data-has="diff received verified">
+<div class="imgbox">
+<input type="radio" class="vw m-side" name="m(n)" id="m(n)-side">
+<input type="radio" class="vw m-diff" name="m(n)" id="m(n)-diff" checked>
+<input type="radio" class="vw m-swipe" name="m(n)" id="m(n)-swipe">
+<input type="radio" class="vw m-onion" name="m(n)" id="m(n)-onion">
+<div class="modes"><label class="l-side" for="m(n)-side">Side by side</label><label class="l-diff" for="m(n)-diff">Diff</label><label class="l-swipe" for="m(n)-swipe">Swipe</label><label class="l-onion" for="m(n)-onion">Onion skin</label></div>
+<div class="imgs" data-both="1">
 <figure data-role="verified"><img alt="verified: A/Charts/DrawTests/Draws" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="><figcaption>verified</figcaption></figure>
 <figure data-role="received"><img alt="received: A/Charts/DrawTests/Draws" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="><figcaption>received</figcaption></figure>
 <figure data-role="diff"><img alt="diff: A/Charts/DrawTests/Draws" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="><figcaption>diff</figcaption></figure>
+</div>
 </div>
 <p class="accept">Accept: <code>snap accept A/Charts/DrawTests/Draws</code></p>
 </div>

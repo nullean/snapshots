@@ -1357,3 +1357,11 @@ two sites. This change is the rules and what reads them; running the two sites i
 - **Only for the commit it ran for.** The same check as publishing: the pull request must be open and still at the run's head commit. An older run finishing late must not delete the report of a newer failing one.
 - **A missing data file counts as nothing differed.** In `report-publish` the run either found nothing or did not upload; removing an older report is right in the first and harmless in the second, which only costs a report that the next failing run publishes again.
 - **`--dry-run` and no token do nothing,** and a job that is not a same-repository pull request has nothing to remove.
+
+## The report's controls are CSS, the script only adds a slider
+
+- **A viewer that does not run the page's script left the filters dead.** The page's own style evidently applies in GitHub's artifact viewer (the theme shows), and its script did not do its job there. The filters, the side by side and unified switch and the picture modes are now radio buttons with labels, and rules on `:checked` with sibling selectors; nothing needs script.
+- **The radio buttons come first,** before the header and the entries, so a checked one reaches its label and the entries as later siblings. The rules for each option are made when the page is rendered (one per state and per kind) and are part of the style, whose hash is in the policy.
+- **A kind is in a selector only if it is a plain word.** The rule for a kind names it in an attribute selector, so a kind with a quote or a brace gets no filter and never reaches the style. Entries are still shown, under "Any kind".
+- **Swipe and onion skin start at one half** in CSS, and the script, where it runs, adds the slider to move them.
+- **JSON, YAML and HTML snapshots have their own kind** (`json`, `yaml`, `html`) instead of `text`, so the badge says how the format was read and the filter can split them.

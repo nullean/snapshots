@@ -94,6 +94,9 @@ internal sealed record ChangeEntry(
 			"journey" or "aria" => "journey",
 			"responses" => "http",
 			"api" => "api",
+			"json" => "json",
+			"yml" or "yaml" => "yaml",
+			"html" or "htm" => "html",
 			"inline" => "inline",
 			_ => "text",
 		};
