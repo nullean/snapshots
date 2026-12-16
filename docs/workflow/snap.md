@@ -59,6 +59,13 @@ server and loads nothing from the network, so it can be opened from a CI artifac
 Nothing is written when no snapshot differs, and stale received files are left out (they are [output of an earlier run](#stale-received-files)).
 The command exits 0 either way: it reports, `snap status` is what fails.
 
+The page shows each change the way its format reads best. A text snapshot has a unified diff with a switch to a **side by side** view, where a
+removed line sits beside the line that replaced it. A JSON or YAML snapshot has a **table of its differences** above the diff (`$.customer.tier`,
+expected `"gold"`, actual `"silver"`), which is what the format's own failure message says, with the same masking. A public API snapshot has the
+**version verdict** on top (`Suggested version change: Major (1 breaking)`, in red when something breaks) and a row for each added, removed or changed
+member. A file the format cannot read has the line diff only. The page uses the colours of [snapshots.nullean.net](https://snapshots.nullean.net/): dark, with
+a frost and a lime accent, set in the system's monospace font, since a page that loads nothing cannot load a web font.
+
 `--data report.json` writes the same report as JSON instead of a page, for a pull request from a fork whose job cannot publish; `snap report-publish
 report.json` then renders and publishes it from a trusted `workflow_run` job, treating the file as untrusted. See
 [pull requests from forks](ci.md#pull-requests-from-forks).

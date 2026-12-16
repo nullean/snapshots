@@ -1,6 +1,10 @@
 using System.IO.Abstractions;
 using System.Security;
+using Nullean.PublicApi;
+using Nullean.Snapshots.Json;
+using Nullean.Snapshots.PublicApi;
 using Nullean.Snapshots.Reporting;
+using Nullean.Snapshots.Yaml;
 
 namespace Nullean.Snapshots.Cli;
 
@@ -69,7 +73,50 @@ internal sealed class ChangeReportBuilder(IFileSystem fs, string root, SecretMas
 		// Both sides are masked before they are compared: a secret that changed shows as the same mask, never as two values.
 		if (lines.Count == 0 && before != after)
 			notes.Add("The files differ only in values masked in this report.");
-		return new ChangeEntry(snapshot.Key, snapshot.Extension, snapshot.IsNew, verified, received, lines, hiddenLines, [], notes);
+		var (summary, differences) = snapshot.IsNew ? (null, null) : Structured(snapshot.Extension, before, after);
+		return new ChangeEntry(
+			snapshot.Key,
+			snapshot.Extension,
+			snapshot.IsNew,
+			verified,
+			received,
+			lines,
+			hiddenLines,
+			[],
+			notes,
+			Summary: summary,
+			Differences: differences
+		);
+	}
+
+	/// <summary>
+	/// What a format that understands the file says differs: for JSON and YAML the tree differences (<c>$.items[2].name</c>, expected and
+	/// actual), for a public API the changes and the version change they ask for. Both sides are masked first, as the line diff's are. A
+	/// file the format cannot read has no table; the line diff is still there.
+	/// </summary>
+	private (string? Summary, IReadOnlyList<string>? Differences) Structured(string extension, string before, string after)
+	{
+		SnapshotFormat? format = extension switch
+		{
+			"json" => JsonSnapshot.Format,
+			"yml" or "yaml" => YamlSnapshot.Format,
+			"api" => PublicApiSnapshot.Format,
+			_ => null,
+		};
+		if (format is null || before == after)
+			return (null, null);
+		try
+		{
+			var comparison = format.Compare(mask.Apply(before), mask.Apply(after));
+			if (comparison.IsMatch)
+				return (null, null);
+			var lines = comparison.Differences.SelectMany(h => h).Take(ReportLimits.MaxDiffLines).Select(mask.Apply).ToList();
+			return (comparison.Summary is null ? null : mask.Apply(comparison.Summary), lines.Count == 0 ? null : lines);
+		}
+		catch (Exception e) when (e is FormatException or ArgumentException or InvalidOperationException or ApiParseException)
+		{
+			return (null, null);
+		}
 	}
 
 	private static ChangeEntry Plain(PendingSnapshot snapshot, string? verified, string received, string note) =>

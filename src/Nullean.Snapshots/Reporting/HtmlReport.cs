@@ -104,6 +104,15 @@ internal static class HtmlReport
 			html.Append("<p class=\"note\">").Append(Encode(note)).Append("</p>\n");
 		if (!string.IsNullOrEmpty(entry.Details))
 			html.Append("<pre class=\"details\"><code>").Append(Encode(entry.Details)).Append("</code></pre>\n");
+		if (!string.IsNullOrEmpty(entry.Summary))
+		{
+			// A change that breaks someone is the line a reviewer must not miss.
+			var breaking = entry.Summary.Contains("breaking", StringComparison.OrdinalIgnoreCase);
+			html.Append("<p class=\"verdict").Append(breaking ? " breaking" : string.Empty).Append("\">").Append(Encode(entry.Summary)).Append("</p>\n");
+		}
+
+		if (entry.Differences is { Count: > 0 })
+			Differences(html, entry.Differences);
 		if (entry.Images.Count > 0)
 			Images(html, entry);
 		if (entry.Hunks.Count > 0)
@@ -121,20 +130,12 @@ internal static class HtmlReport
 
 	private static void Diff(StringBuilder html, ChangeEntry entry)
 	{
-		html.Append("<pre class=\"diff\"><code>");
+		// Both views are in the page once each; the script adds the buttons, and without it the unified one is what shows.
+		html.Append("<div class=\"difview\" data-view=\"unified\">\n<pre class=\"diff unified\"><code>");
 		foreach (var hunk in entry.Hunks)
 		{
 			foreach (var line in hunk)
-			{
-				var kind = line switch
-				{
-					['@', '@', ..] => "hunk",
-					['+', ..] => "add",
-					['-', ..] => "del",
-					_ => "ctx",
-				};
-				html.Append("<span class=\"l ").Append(kind).Append("\">").Append(Encode(line)).Append("</span>");
-			}
+				html.Append("<span class=\"l ").Append(LineKind(line)).Append("\">").Append(Encode(line)).Append("</span>");
 		}
 
 		if (entry.HiddenLines > 0)
@@ -143,6 +144,87 @@ internal static class HtmlReport
 				.Append(entry.HiddenLines.ToString(CultureInfo.InvariantCulture))
 				.Append(" more diff lines are not shown. Run snap diff locally.</span>");
 		html.Append("</code></pre>\n");
+		SideBySide(html, entry.Hunks);
+		html.Append("</div>\n");
+	}
+
+	private static string LineKind(string line) => line switch
+	{
+		['@', '@', ..] => "hunk",
+		['+', ..] => "add",
+		['-', ..] => "del",
+		_ => "ctx",
+	};
+
+	/// <summary>
+	/// The same hunks as two columns: a run of removed lines sits beside the run of added lines that follows it, and an unchanged line is on
+	/// both sides, so a changed line is read against what it replaced.
+	/// </summary>
+	private static void SideBySide(StringBuilder html, IReadOnlyList<IReadOnlyList<string>> hunks)
+	{
+		html.Append("<table class=\"diff sbs\"><tbody>\n");
+		foreach (var hunk in hunks)
+		{
+			var removed = new List<string>();
+			var added = new List<string>();
+
+			void Flush()
+			{
+				for (var i = 0; i < Math.Max(removed.Count, added.Count); i++)
+					Row(html, i < removed.Count ? removed[i] : null, "del", i < added.Count ? added[i] : null, "add");
+
+				removed.Clear();
+				added.Clear();
+			}
+
+			foreach (var line in hunk)
+			{
+				switch (LineKind(line))
+				{
+					case "hunk":
+						Flush();
+						html.Append("<tr><td class=\"hunk\" colspan=\"2\">").Append(Encode(line)).Append("</td></tr>\n");
+						break;
+					case "del":
+						removed.Add(line[1..]);
+						break;
+					case "add":
+						added.Add(line[1..]);
+						break;
+					default:
+						Flush();
+						var text = line.Length > 0 && line[0] == ' ' ? line[1..] : line;
+						Row(html, text, "ctx", text, "ctx");
+						break;
+				}
+			}
+
+			Flush();
+		}
+
+		html.Append("</tbody></table>\n");
+	}
+
+	private static void Row(StringBuilder html, string? left, string leftKind, string? right, string rightKind)
+	{
+		html.Append("<tr>");
+		foreach (var (text, kind) in new[] { (left, leftKind), (right, rightKind) })
+			html.Append("<td class=\"").Append(text is null ? "empty" : kind).Append("\">").Append(text is null ? string.Empty : Encode(text)).Append("</td>");
+		html.Append("</tr>\n");
+	}
+
+	/// <summary>The differences a format reported, as a table: where, then what. A line has the two parts apart by two spaces or more.</summary>
+	private static void Differences(StringBuilder html, IReadOnlyList<string> lines)
+	{
+		html.Append("<table class=\"tree\"><thead><tr><th>Where</th><th>What changed</th></tr></thead><tbody>\n");
+		foreach (var line in lines)
+		{
+			var at = line.IndexOf("  ", StringComparison.Ordinal);
+			var (where, what) = at > 0 ? (line[..at], line[at..].TrimStart()) : (line, string.Empty);
+			html.Append("<tr><td><code>").Append(Encode(where)).Append("</code></td><td>").Append(Encode(what)).Append("</td></tr>\n");
+		}
+
+		html.Append("</tbody></table>\n");
 	}
 
 	/// <summary>
@@ -241,13 +323,14 @@ internal static class HtmlReport
 	private const string Style =
 		"""
 
-		:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--add:#dafbe1;--addfg:#116329;--del:#ffebe9;--delfg:#82071e;--hunk:#ddf4ff;--hunkfg:#0550ae;--new:#1a7f37;--chg:#9a6700}
-		@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--add:#12261e;--addfg:#7ee787;--del:#2d1214;--delfg:#ffa198;--hunk:#0d2240;--hunkfg:#79c0ff;--new:#3fb950;--chg:#d29922}}
-		:root[data-theme=dark]{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--panel:#151b23;--add:#12261e;--addfg:#7ee787;--del:#2d1214;--delfg:#ffa198;--hunk:#0d2240;--hunkfg:#79c0ff;--new:#3fb950;--chg:#d29922}
+		/* The palette of snapshots.nullean.net: dark with a frost and a lime accent. Light only with data-theme=light. */
+		:root{color-scheme:dark;--bg:#08090b;--fg:#e9ecf1;--muted:#98a1ae;--line:rgba(159,201,234,.16);--panel:#0d1013;--add:#282d1e;--addfg:#c6dd7a;--del:#2d1618;--delfg:#ffa198;--hunk:#222a31;--hunkfg:#9fc9ea;--new:#c6dd7a;--chg:#9fc9ea;--accent:#9fc9ea}
+		:root[data-theme=light]{color-scheme:light;--bg:#fff;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--panel:#f6f8fa;--add:#dafbe1;--addfg:#116329;--del:#ffebe9;--delfg:#82071e;--hunk:#ddf4ff;--hunkfg:#0550ae;--new:#1a7f37;--chg:#9a6700;--accent:#0550ae}
 		*{box-sizing:border-box}
-		body{margin:0;padding:0 16px 48px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+		body{margin:0;padding:0 16px 48px;background:var(--bg);color:var(--fg);font:14px/1.6 "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
+		body{background-image:radial-gradient(at 10% 0,rgba(159,201,234,.13) 0,transparent 50%),radial-gradient(at 92% 0,rgba(198,221,122,.09) 0,transparent 46%);background-repeat:no-repeat;background-attachment:fixed}
 		header,main,footer{max-width:1100px;margin:0 auto}
-		h1{font-size:22px;margin:24px 0 4px}h2{font-size:16px}
+		h1{font-family:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:26px;letter-spacing:-.02em;margin:28px 0 4px}h1::before{content:"snap";color:var(--accent);font-size:12px;letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:6px}h2{font-size:16px}
 		.summary{margin:0;font-size:15px}.hint{margin:4px 0 12px;color:var(--muted)}
 		code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 		.filters{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
@@ -264,6 +347,18 @@ internal static class HtmlReport
 		.paths{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);margin:4px 0 8px}
 		.note{padding:6px 10px;border-left:3px solid var(--chg);background:var(--panel);margin:8px 0}
 		.accept{color:var(--muted);margin:10px 0 0}
+		.verdict{margin:8px 0;padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-weight:600}
+		.verdict.breaking{border-color:var(--delfg);color:var(--delfg)}
+		.tree{border-collapse:collapse;margin:8px 0;font-size:13px;width:100%}
+		.tree th,.tree td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+		.tree td:last-child{white-space:pre-wrap;word-break:break-word}
+		.difview[data-view=unified] .sbs,.difview[data-view=side] .unified{display:none}
+		.sbs{border-collapse:collapse;width:100%;table-layout:fixed;font:12px ui-monospace,monospace;margin:8px 0}
+		.sbs td{width:50%;padding:0 6px;vertical-align:top;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line)}
+		.sbs td.del{background:var(--del);color:var(--delfg)}
+		.sbs td.add{background:var(--add);color:var(--addfg)}
+		.sbs td.empty{background:var(--bg)}
+		.sbs td.hunk{color:var(--muted)}
 		.details{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:50vh;background:var(--bg)}
 		.details code{display:block;background:none;padding:8px 10px;font-size:12px;white-space:pre-wrap}
 		.diff{margin:8px 0;border:1px solid var(--line);border-radius:6px;overflow:auto;max-height:70vh;background:var(--bg)}
@@ -307,6 +402,13 @@ internal static class HtmlReport
 		[].forEach.call(document.querySelectorAll('.filters button[data-group="'+g+'"]'),function(o){
 		var on=o===b;o.classList.toggle('on',on);o.setAttribute('aria-pressed',on?'true':'false');});
 		apply();});});
+		[].forEach.call(document.querySelectorAll('.difview'),function(view){
+		var bar=document.createElement('div');bar.className='modes';var buttons=[];
+		function show(v){view.setAttribute('data-view',v);buttons.forEach(function(x){
+		var on=x.view===v;x.el.classList.toggle('on',on);x.el.setAttribute('aria-pressed',on?'true':'false');});}
+		[['unified','Unified'],['side','Side by side']].forEach(function(m){var el=document.createElement('button');el.type='button';el.textContent=m[1];
+		el.addEventListener('click',function(){show(m[0]);});buttons.push({view:m[0],el:el});bar.appendChild(el);});
+		view.parentNode.insertBefore(bar,view);show('unified');});
 		[].forEach.call(document.querySelectorAll('.imgs'),function(box){
 		var has=(box.getAttribute('data-has')||'').split(' ');
 		var modes=[['side','Side by side']];

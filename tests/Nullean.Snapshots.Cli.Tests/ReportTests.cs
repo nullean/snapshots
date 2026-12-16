@@ -352,6 +352,76 @@ public partial class ReportTests : IDisposable
 			real.Directory.Delete(directory, recursive: true);
 		}
 	}
+
+	private void Typed(string name, string extension, string verified, string received)
+	{
+		_fs.AddFile(Verified("Data", $"{name}.verified.{extension}"), new(verified));
+		_fs.AddFile(Received("Data", $"{name}.received.{extension}"), new(received));
+	}
+
+	[Test]
+	public async Task AJsonSnapshotGetsATableOfItsTreeDifferences()
+	{
+		Typed("Items", "json", "{\n  \"meta\": {\n    \"name\": \"kibana\"\n  }\n}\n", "{\n  \"meta\": {\n    \"name\": \"Kibana\"\n  }\n}\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("<table class=\"tree\">").And.Contain("<code>$.meta.name</code>").And.Contain("expected &quot;kibana&quot;");
+	}
+
+	[Test]
+	public async Task AYamlSnapshotGetsATableToo()
+	{
+		Typed("Config", "yml", "a: 1\nb: two\n", "a: 1\nb: three\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("<table class=\"tree\">").And.Contain("<code>$.b</code>");
+	}
+
+	[Test]
+	public async Task AnApiChangeShowsItsVersionVerdictAboveTheChanges()
+	{
+		const string head = "assembly Lib\n\nnamespace Lib\n  class Widget\n";
+		Typed("Api", "api", head + "    void Draw()\n    void Hide()\n", head + "    void Draw()\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("<p class=\"verdict breaking\">Suggested version change: Major (1 breaking)</p>").And.Contain("removed void Hide()");
+	}
+
+	[Test]
+	public async Task AFileTheFormatCannotReadStillHasItsLineDiff()
+	{
+		Typed("Broken", "json", "{\"a\":1}\n", "{not json\n");
+
+		(await Cli().ReportAsync("report.html", images: true, redact: null)).Should().Be(ExitCode.Ok);
+
+		Page().Should().NotContain("<table class=\"tree\">").And.Contain("{not json");
+	}
+
+	[Test]
+	public async Task ASecretInAJsonDifferenceIsMaskedInTheTable()
+	{
+		Typed("Secrets", "json", "{\"k\": \"x\"}\n", $"{{\"k\": \"{Token}\"}}\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		Page().Should().Contain("<table class=\"tree\">").And.NotContain(Token);
+	}
+
+	[Test]
+	public async Task EveryChangedTextSnapshotCanBeReadSideBySide()
+	{
+		Text("Table", "one\ntwo\nthree\n", "one\n2\ntwo-and-a-half\nthree\n");
+
+		await Cli().ReportAsync("report.html", images: true, redact: null);
+
+		var page = Page();
+		page.Should().Contain("<div class=\"difview\" data-view=\"unified\">").And.Contain("<table class=\"diff sbs\">");
+		page.Should().Contain("<td class=\"del\">two</td><td class=\"add\">2</td>").And.Contain("<td class=\"empty\"></td><td class=\"add\">");
+		page.Should().Contain("<td class=\"ctx\">one</td><td class=\"ctx\">one</td>");
+	}
 }
 
 internal static class PathExtensions
