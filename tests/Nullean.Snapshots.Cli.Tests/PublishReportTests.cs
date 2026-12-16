@@ -320,6 +320,56 @@ public class PublishReportTests : IDisposable
 	}
 
 	[Test]
+	public async Task WritesWhatAStepCanReadAsOutputs()
+	{
+		_env["GITHUB_OUTPUT"] = P("out.txt");
+
+		await Publish();
+
+		_fs.File.ReadAllText(P("out.txt")).ReplaceLineEndings("\n").Should().Be("changed=1\npublished=true\n");
+	}
+
+	[Test]
+	public async Task OutputsSayNothingChangedAndNothingWasPublishedOnACleanRun()
+	{
+		_env["GITHUB_OUTPUT"] = P("out.txt");
+		_fs.File.Delete(Received("Rendering", "Table.received.txt"));
+
+		await Publish();
+
+		_fs.File.ReadAllText(P("out.txt")).ReplaceLineEndings("\n").Should().Be("changed=0\npublished=false\n");
+	}
+
+	[Test]
+	public async Task OutputsAfterARefusalSayHowManyChangedButNotPublished()
+	{
+		_env["GITHUB_OUTPUT"] = P("out.txt");
+		_http.PutStatus = HttpStatusCode.Forbidden;
+
+		await Publish();
+
+		_fs.File.ReadAllText(P("out.txt")).ReplaceLineEndings("\n").Should().Be("changed=1\npublished=false\n");
+	}
+
+	[Test]
+	public async Task TheOutputsFileHasNoByteOrderMarkThatWouldRenameTheFirstOutput()
+	{
+		_env["GITHUB_OUTPUT"] = P("out.txt");
+
+		await Publish();
+
+		_fs.File.ReadAllBytes(P("out.txt")).Take(3).Should().NotEqual([0xEF, 0xBB, 0xBF]);
+	}
+
+	[Test]
+	public async Task NoOutputFileMeansNoOutputs()
+	{
+		await Publish();
+
+		_fs.File.Exists(P("out.txt")).Should().BeFalse();
+	}
+
+	[Test]
 	public async Task TheTokenIsNeverInTheReportItself()
 	{
 		_fs.AddFile(Received("Rendering", "Env.received.txt"), new($"token={Token}\n"));

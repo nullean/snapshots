@@ -1,0 +1,86 @@
+name: action-test
+
+# Runs action.yml from this checkout against two fixtures, with the snap the job builds (snap-path), so a change to the action or
+# to snap report is exercised before a release. Installing the released tool from NuGet is not covered until a release has the
+# command.
+
+on:
+  pull_request:
+    paths:
+      - action.yml
+      - .github/workflows/action-test.yml
+      - src/Nullean.Snapshots.Cli/**
+      - src/Nullean.Snapshots/Reporting/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    name: The action reports what changed and nothing when nothing did
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+        env:
+          MISE_JOBS: "1"
+
+      - name: Build snap
+        run: dotnet build -c Release src/Nullean.Snapshots.Cli
+
+      # A test project's received folder after a run: one snapshot that differs, and one project with nothing pending.
+      - name: Make the fixtures
+        run: |
+          for fixture in failing clean; do
+            root="$RUNNER_TEMP/$fixture"
+            mkdir -p "$root/tests/Acme.Tests/.snapshots" "$root/.artifacts/.snapshots/received/Acme.Tests"
+            printf '<Project />' > "$root/tests/Acme.Tests/Acme.Tests.csproj"
+            printf 'project=Acme.Tests\nverified=../../../../tests/Acme.Tests/.snapshots\n' > "$root/.artifacts/.snapshots/received/Acme.Tests/.snapshots-project"
+            printf 'a\n' > "$root/tests/Acme.Tests/.snapshots/Table.verified.txt"
+          done
+          printf 'b\n' > "$RUNNER_TEMP/failing/.artifacts/.snapshots/received/Acme.Tests/Table.received.txt"
+
+      - name: Report the failing fixture
+        id: failing
+        uses: ./
+        with:
+          root: ${{ runner.temp }}/failing
+          html: ${{ runner.temp }}/failing.html
+          dry-run: "true" # nothing is published from a test
+          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
+
+      - name: Report the clean fixture
+        id: clean
+        uses: ./
+        with:
+          root: ${{ runner.temp }}/clean
+          html: ${{ runner.temp }}/clean.html
+          dry-run: "true"
+          snap-path: ${{ github.workspace }}/.artifacts/bin/Nullean.Snapshots.Cli/release/snap
+
+      - name: Check the outputs and files
+        env:
+          FAILING_CHANGED: ${{ steps.failing.outputs.changed }}
+          FAILING_PUBLISHED: ${{ steps.failing.outputs.published }}
+          CLEAN_CHANGED: ${{ steps.clean.outputs.changed }}
+          CLEAN_PUBLISHED: ${{ steps.clean.outputs.published }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$FAILING_CHANGED" = "1" ] || fail "failing fixture: changed is '$FAILING_CHANGED', expected 1"
+          [ "$FAILING_PUBLISHED" = "false" ] || fail "failing fixture: a dry run published ('$FAILING_PUBLISHED')"
+          [ -s "$RUNNER_TEMP/failing.html" ] || fail "failing fixture: no report was written"
+          grep -q "Acme.Tests/Table" "$RUNNER_TEMP/failing.html" || fail "failing fixture: the report does not name the snapshot"
+          [ "$CLEAN_CHANGED" = "0" ] || fail "clean fixture: changed is '$CLEAN_CHANGED', expected 0"
+          [ "$CLEAN_PUBLISHED" = "false" ] || fail "clean fixture: published is '$CLEAN_PUBLISHED'"
+          [ ! -e "$RUNNER_TEMP/clean.html" ] || fail "clean fixture: a report was written although nothing changed"

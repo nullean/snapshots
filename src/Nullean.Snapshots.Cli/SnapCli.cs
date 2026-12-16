@@ -110,6 +110,7 @@ internal sealed class SnapCli(
 		}
 
 		string? page = null;
+		var changed = 0;
 		var code = Run(context =>
 		{
 			var current = context.Pending.Where(p => !p.Stale).ToList();
@@ -142,6 +143,7 @@ internal sealed class SnapCli(
 			}
 
 			page = HtmlReport.Render(report);
+			changed = report.Entries.Count + report.OmittedKeys.Count;
 			var summary = $"{report.Entries.Count + report.OmittedKeys.Count} changed snapshot(s){(mask.Count > 0 ? $", {mask.Count} value(s) masked" : "")}";
 			if (string.IsNullOrWhiteSpace(html))
 			{
@@ -164,20 +166,40 @@ internal sealed class SnapCli(
 			return ExitCode.Ok;
 		});
 
-		if (code != ExitCode.Ok || page is null || !prArtifact)
-			return code;
-		await PublishAsync(page, prArtifactName, env, dryRun, cancel).ConfigureAwait(false);
-		return ExitCode.Ok;
+		var published = false;
+		if (code == ExitCode.Ok && page is not null && prArtifact)
+			published = await PublishAsync(page, prArtifactName, env, dryRun, cancel).ConfigureAwait(false);
+		if (code == ExitCode.Ok)
+			WriteOutputs(env, changed, published);
+		return code;
+	}
+
+	/// <summary>
+	/// What a workflow step can read from <c>steps.&lt;id&gt;.outputs</c>: how many snapshots differ and whether a pull request artifact was
+	/// published. Both are numbers or booleans, so nothing a snapshot holds reaches the runner's output file.
+	/// </summary>
+	private void WriteOutputs(IReadOnlyDictionary<string, string?> env, int changed, bool published)
+	{
+		if (!env.TryGetValue("GITHUB_OUTPUT", out var path) || string.IsNullOrWhiteSpace(path))
+			return;
+		try
+		{
+			fileSystem.File.AppendAllText(path, $"changed={changed}\npublished={(published ? "true" : "false")}\n", SnapshotText.Encoding);
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			Warn($"The step outputs could not be written to GITHUB_OUTPUT: {e.Message}", env);
+		}
 	}
 
 	/// <summary>Publishes the page, or says why it did not: every outcome but a refusal to even try is a line, never a failure.</summary>
-	private async Task PublishAsync(string page, string name, IReadOnlyDictionary<string, string?> env, bool dryRun, CancellationToken cancel)
+	private async Task<bool> PublishAsync(string page, string name, IReadOnlyDictionary<string, string?> env, bool dryRun, CancellationToken cancel)
 	{
 		var target = PullRequestArtifact.Resolve(fileSystem, env, out var reason);
 		if (target is null)
 		{
 			Warn($"No pull request artifact was published: {reason}.", env);
-			return;
+			return false;
 		}
 
 		if (dryRun)
@@ -185,13 +207,13 @@ internal sealed class SnapCli(
 			output.WriteLine(
 				$"Dry run: would publish '{name}' ({Encoding.UTF8.GetByteCount(page):N0} bytes) to {target.Repository}#{target.Number} at {target.HeadSha[..12]}."
 			);
-			return;
+			return false;
 		}
 
 		if (!env.TryGetValue("GITHUB_TOKEN", out var token) || string.IsNullOrWhiteSpace(token))
 		{
 			Warn("No pull request artifact was published: GITHUB_TOKEN is not set. Pass it to the step with 'env: GITHUB_TOKEN: ${{ github.token }}'.", env);
-			return;
+			return false;
 		}
 
 		// No redirects: a redirect is the one way the token could be sent somewhere GITHUB_API_URL did not name.
@@ -201,6 +223,7 @@ internal sealed class SnapCli(
 			output.WriteLine(result.Message);
 		else
 			Warn($"No pull request artifact was published: {result.Message}.", env);
+		return result.Published;
 	}
 
 	private void Warn(string message, IReadOnlyDictionary<string, string?> env)

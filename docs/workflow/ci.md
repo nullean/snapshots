@@ -108,6 +108,40 @@ steps:
 - **Not from `pull_request_target`, and not from a fork's pull request.** A `pull_request_target` job holds a token that can write while running the
   pull request's code, so `snap report` refuses it. A fork's `pull_request` token is read-only, so there is nothing to publish with.
 
+### As a GitHub Action
+
+The same step is an action in this repository. It installs `snap` as a dotnet tool (so the job needs a .NET SDK, which GitHub's runners have),
+reads the received snapshots the test step left in the workspace, and publishes the report:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  - uses: actions/checkout@v6
+  - run: dotnet test
+  - if: ${{ !cancelled() }}
+    uses: nullean/snapshots@v0
+```
+
+| Input | Default | |
+|---|---|---|
+| `name` | `snapshots` | The artifact name. Use one per matrix leg. |
+| `root` | `.` | The folder to look for received snapshots from. |
+| `html` | | Also write the report here, for `actions/upload-artifact`. |
+| `images` | `true` | `false` leaves pictures out: they cannot be masked. |
+| `redact` | | Regular expressions, one per line, masked on top of the built-in masks. |
+| `publish` | `true` | `false` only writes `html`. |
+| `dry-run` | `false` | Say what would be published and publish nothing. |
+| `token` | `github.token` | Needs `pull-requests: write`. |
+| `version` | latest | The `Nullean.Snapshots.Cli` version, 0.25.0 or later. |
+| `snap-path` | | An existing `snap` to use instead of installing one. |
+
+The outputs are `changed` (how many snapshots differ; `0` publishes nothing) and `published` (`true` when an artifact was published).
+`@v0` follows every 0.x release and `@v0.25` stays on one minor; before 1.0 a minor release can break, so pin a commit SHA with a version comment
+for a workflow you do not want to change under you, as this repository's own workflows do.
+
 ## Line endings
 
 Snapshots are compared after normalising line endings, so a Windows checkout with CRLF passes. To keep the working
