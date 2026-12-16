@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 0
 
       # MinVer derives the version from tags, so the full tag list must be present.
-      - run: git fetch --prune --tags
+      - run: git fetch --prune --tags --force
 
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - run: git fetch --prune --tags
+      - run: git fetch --prune --tags --force
 
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
@@ -115,7 +115,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - run: git fetch --prune --tags
+      - run: git fetch --prune --tags --force
 
       - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
