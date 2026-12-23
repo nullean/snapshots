@@ -35,7 +35,7 @@ jobs:
       # MinVer derives the version from tags, so the full tag list must be present.
       - run: git fetch --prune --tags --force
 
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
         env:
@@ -76,7 +76,7 @@ jobs:
 
       - run: git fetch --prune --tags --force
 
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
         env:
@@ -117,7 +117,7 @@ jobs:
 
       - run: git fetch --prune --tags --force
 
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
         env:
