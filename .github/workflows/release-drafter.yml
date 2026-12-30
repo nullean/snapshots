@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   draft:
-    uses: nullean/.github/.github/workflows/release-drafter.yml@d850ce6eee9efa9f81b410d15fcd480409518d19 # v1.5.0
+    uses: nullean/.github/.github/workflows/release-drafter.yml@6cc1a2323158b7d8ee4447d816c3fb0fa2b585ca # v1.8.0
     permissions:
       contents: write
       pull-requests: read
